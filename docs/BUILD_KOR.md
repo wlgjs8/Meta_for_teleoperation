@@ -14,7 +14,8 @@
 Unity로 열면 자동 복원된다. 첫 오픈 시 패키지 임포트가 끝나면 한 번만 확인:
 **Project Settings ▸ XR Plug-in Management ▸ Android**에서 `OpenXR` 로더와
 `Hand Tracking Subsystem` + `Meta Quest Support` + `AR Session`/`AR Camera`(Meta)
-+ `Meta Inside-Out Body Tracking (publisher)` 기능이 켜져 있는지.
++ `Meta Inside-Out Body Tracking (publisher)` + `Tracking State (publisher)`
+기능이 켜져 있는지.
 (`Tools ▸ Hand Tracking Viz ▸ 3. Full Setup`이 이들을 멱등하게 모두 켜준다.)
 
 ## 빌드 방법

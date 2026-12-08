@@ -31,7 +31,12 @@ One line carries the whole device state:
     "body": { "tracked": true, "fidelity": "high", "confidence": 0.97,
               "joints": [ { "i": 0, "valid": true,
                             "position": [x,y,z], "rotation": [x,y,z,w] }, ... x18 ] },
-    "mode": { "state": "normal", "seq": 0 }
+    "mode": { "state": "normal", "seq": 0 },
+    "tracking": { "hmd":   { "position": "tracked", "rotation": "tracked",
+                             "linear_velocity": [x,y,z], "angular_velocity": [x,y,z] },
+                  "left":  { "position": "inferred", "rotation": "tracked", ... },
+                  "right": { "position": "none", "rotation": "none" } },
+    "system": { "refresh_hz": 72, "frame_hz": 72 }
   }
 
 Hands vs controllers vs body: all three are INDEPENDENT, not a mode switch. Any
@@ -46,6 +51,13 @@ wrist twist because the hands are already published in full under "hands".
 "fidelity" says how it was tracked — "high" is real inside-out camera tracking,
 "low" is inferred from headset + controllers, "unspecified" is the runtime
 default.
+
+"tracking" is the runtime's own word on how well the headset and each
+controller's grip pose are tracked this frame: position and rotation each
+"tracked" (observed), "inferred" (estimated, e.g. controller out of camera view),
+"none" or "unknown" (the app could not ask), plus velocities when valid. It is
+finer than, and independent of, the "tracked" flags. "system" carries the display
+refresh rate and the rate the runtime paces the app at (each member optional).
 
 Frame: every pose/landmark is in the "robot_world" frame — RIGHT-HANDED,
 +X forward, +Y left, +Z up (FLU, ROS REP-103 style), meters. The publisher
@@ -68,6 +80,7 @@ Usage:
 
 import argparse
 import json
+import math
 import socket
 import time
 from typing import Optional
@@ -170,7 +183,32 @@ def format_packet(pkt: dict, rate: float) -> str:
         f"   R={controller_flag(ctrls.get('right'))}"
     )
     body_line = f"  body   {body_flag(pkt.get('body'))}"
-    return "\n".join((header, hand_line, ctrl_line, body_line))
+    track_line = f"  track  {tracking_flag(pkt.get('tracking'))}   system {system_flag(pkt.get('system'))}"
+    return "\n".join((header, hand_line, ctrl_line, body_line, track_line))
+
+
+# tracking state -> one character: T tracked, i inferred, - none, ? unknown
+TRACK_CODE = {"tracked": "T", "inferred": "i", "none": "-", "unknown": "?"}
+
+
+def tracking_flag(tracking: Optional[dict]) -> str:
+    """'hmd=TT L=iT R=--' (position, rotation) plus the speed when it was sent."""
+    if not isinstance(tracking, dict):
+        return "(absent)"
+    parts = []
+    for key, label in (("hmd", "hmd"), ("left", "L"), ("right", "R")):
+        dev = tracking.get(key) or {}
+        code = (TRACK_CODE.get(dev.get("position"), "?") + TRACK_CODE.get(dev.get("rotation"), "?"))
+        speed = dev.get("linear_velocity")
+        speed_txt = f"{math.sqrt(sum(c * c for c in speed)):4.2f}m/s" if speed else "   -    "
+        parts.append(f"{label}={code} {speed_txt}")
+    return "  ".join(parts)
+
+
+def system_flag(system: Optional[dict]) -> str:
+    if not isinstance(system, dict):
+        return "(absent)"
+    return " ".join(f"{k}={v}" for k, v in system.items()) or "(empty)"
 
 
 def by_side(items) -> dict:

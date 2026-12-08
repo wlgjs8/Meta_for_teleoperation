@@ -34,7 +34,7 @@ python Tools/subscriber.py --host <headset-ip> --port 5555
 ## Data schema
 
 One line = one JSON frame:
-`timestamp` · `frame` · `hmd` · `hands` · `controllers` · `body` · `mode`
+`timestamp` · `frame` · `hmd` · `hands` · `controllers` · `body` · `mode` · `tracking` · `system`
 
 ![HMD / controller key mapping](docs/images/meta_keymap.jpg)
 

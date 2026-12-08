@@ -26,6 +26,7 @@ automatically at build time.
 | Inspector switch (on `PosePublisher`) | Effect |
 | --- | --- |
 | `publishBody` | Off → `body` stays as `tracked: false` (shape unchanged) |
+| `publishTrackingState` | Off → every device in `tracking` is `"unknown"` and `system` loses `refresh_hz` / `frame_hz` (shape unchanged) |
 | `enableVoiceCommands` | Off → no voice recognition, `mode` stays `normal` |
 | `showControlPanel` | Off → no gear panel on the headset |
 
@@ -99,7 +100,15 @@ automatically at build time.
       /* … 18 entries, i = 0..17 … */
     ]
   },
-  "mode": { "state": "normal", "seq": 0 }
+  "mode": { "state": "normal", "seq": 0 },
+  "tracking": {
+    "hmd":   { "position": "tracked", "rotation": "tracked",
+               "linear_velocity": [0.012, 0, -0.003], "angular_velocity": [0, 0.01, 0.35] },
+    "left":  { "position": "inferred", "rotation": "tracked",
+               "linear_velocity": [0.2, 0.05, 0], "angular_velocity": [0.1, 0, 0] },
+    "right": { "position": "none", "rotation": "none" }
+  },
+  "system": { "refresh_hz": 72, "frame_hz": 72 }
 }
 ```
 
@@ -321,6 +330,68 @@ frame**, so a receiver that connects late still knows the current mode.
 
 ---
 
+## `tracking` — how well each device is tracked
+
+The runtime's own report, every frame, on the headset and on each controller's
+**grip pose** (the pose published as `controllers[i].controller`). Always present,
+always with all three keys — whatever `hmd.tracked` / `controllers[i].tracked`
+say. It is a separate, finer signal; those flags keep their meaning.
+
+| Key | Device |
+| --- | --- |
+| `hmd` | Headset (the centre-eye / view pose, as `hmd`) |
+| `left`, `right` | Controller grip pose of that hand. Hands (hand tracking) are not covered here — their per-joint `valid` is in `hands` |
+
+Each entry:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `position` | string | `"tracked"` \| `"inferred"` \| `"none"` \| `"unknown"` — see below |
+| `rotation` | string | Same, for the orientation |
+| `linear_velocity` | [x,y,z] | m/s in `robot_world`. **Only when the runtime marks it valid** this frame |
+| `angular_velocity` | [x,y,z] | rad/s in `robot_world`, rotation axis × rate (right-hand rule). **Only when valid** |
+
+| Value | Meaning (OpenXR `XrSpaceLocationFlags`) |
+| --- | --- |
+| `"tracked"` | `*_VALID` and `*_TRACKED` — actively tracked this frame |
+| `"inferred"` | `*_VALID` but not `*_TRACKED` — the runtime still gives a value but is estimating it. For a Quest controller this is typically "out of the headset cameras' view": rotation from the IMU stays tracked, position becomes inferred |
+| `"none"` | Not valid — the runtime has no value. A controller that is off or not connected is `"none"` |
+| `"unknown"` | The app could not ask the runtime: the feature is off, the session is not running yet, the controller's grip action was not found, or the call failed |
+
+- **Source.** The app calls `xrLocateSpace` (with `XrSpaceVelocity` chained) itself,
+  every frame: on a `VIEW` reference space for the headset, and on action spaces
+  made from the **same grip-pose actions** Unity reads the controller poses from.
+  Located in the app space at the frame's predicted display time — the instant the
+  published poses are for. This is done by the project's own OpenXR feature
+  **Tracking State (publisher)** (`TrackingStateFeature`), which must be enabled
+  (Full Setup does it).
+- **Why not Unity's flags.** Unity exposes `isTracked` plus one Position and one
+  Rotation bit per device; how its native OpenXR provider derives them from the four
+  OpenXR flags is not documented. So `tracked: true` with `position: "inferred"` is
+  possible and expected — record both and decide downstream.
+- **Velocity frame.** Same `robot_world` frame and basis change as positions; the
+  angular velocity is an axial vector and changes basis like a quaternion's vector
+  part. Velocities are the runtime's, not finite differences of the poses.
+
+---
+
+## `system` — headset-wide state
+
+Always present; **each member is omitted while unknown** (so `"system": {}` is a
+valid frame).
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `refresh_hz` | float | Display refresh rate, as Unity's XR display subsystem reports it |
+| `frame_hz` | float | `1 / XrFrameState.predictedDisplayPeriod` of this frame — the rate the runtime is pacing the app's frames at. OpenXR allows it to differ from the panel's refresh. Needs the Tracking State feature |
+
+- The app's actual frame rate is in the stream already: each line is one app frame,
+  so `1 / Δtimestamp` between consecutive lines is the rate the app really ran at.
+  Below `frame_hz` ⇒ the app is missing frames; `frame_hz` itself dropping ⇒ the
+  runtime changed the pacing.
+
+---
+
 ## Parsing branches at a glance
 
 | Condition | Output | Note |
@@ -331,3 +402,5 @@ frame**, so a receiver that connects late still knows the current mode.
 | Controller not tracked | `{"side": …, "tracked": false}` | No `controller` or any key below it |
 | Body not tracked | `"body": {"tracked": false}` | No `fidelity`/`confidence`/`joints` keys |
 | Body joint `valid:false` | `{"i": n, "valid": false}` | No `position`/`rotation` keys |
+| `tracking` velocity not valid | e.g. `{"position": "none", "rotation": "none"}` | No `linear_velocity` / `angular_velocity` keys |
+| `system` member unknown | e.g. `"system": {}` | That member's key is absent |

@@ -396,6 +396,7 @@ MonoBehaviour:
   - {fileID: -1486708749124285098}
   - {fileID: 3578262810020851382}
   - {fileID: -7639007499924768040}
+  - {fileID: 3862821340153561931}
   m_renderMode: 1
   m_latencyOptimization: 0
   m_autoColorSubmissionMode: 1
@@ -544,6 +545,7 @@ MonoBehaviour:
   - {fileID: 35389974469223751}
   - {fileID: -7322612515169677565}
   - {fileID: 9030029628097445806}
+  - {fileID: 2965317429436229958}
   m_renderMode: 1
   m_latencyOptimization: 0
   m_autoColorSubmissionMode: 1
@@ -1061,6 +1063,26 @@ MonoBehaviour:
   company: Unity
   priority: 0
   required: 0
+--- !u!114 &2965317429436229958
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 799cc212798d444aa29cb7f5941437e3, type: 3}
+  m_Name: TrackingStateFeature Android
+  m_EditorClassIdentifier: HandTrackingViz::HandTrackingViz.TrackingStateFeature
+  m_enabled: 1
+  nameUi: Tracking State (publisher)
+  version: 1
+  featureIdInternal: com.dongridong.openxr.feature.tracking_state
+  openxrExtensionStrings: 
+  company: dongridong
+  priority: 0
+  required: 0
 --- !u!114 &3578262810020851382
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -1079,6 +1101,26 @@ MonoBehaviour:
   featureIdInternal: com.unity.openxr.feature.extension.performance_settings
   openxrExtensionStrings: XR_EXT_performance_settings
   company: Unity
+  priority: 0
+  required: 0
+--- !u!114 &3862821340153561931
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 799cc212798d444aa29cb7f5941437e3, type: 3}
+  m_Name: TrackingStateFeature Standalone
+  m_EditorClassIdentifier: HandTrackingViz::HandTrackingViz.TrackingStateFeature
+  m_enabled: 1
+  nameUi: Tracking State (publisher)
+  version: 1
+  featureIdInternal: com.dongridong.openxr.feature.tracking_state
+  openxrExtensionStrings: 
+  company: dongridong
   priority: 0
   required: 0
 --- !u!114 &4035320217234776678

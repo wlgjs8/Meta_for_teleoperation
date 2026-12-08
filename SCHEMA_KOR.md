@@ -24,6 +24,7 @@
 | Inspector 스위치 (`PosePublisher`) | 효과 |
 | --- | --- |
 | `publishBody` | 끄면 `body`가 `tracked: false`로 남음 (형태 불변) |
+| `publishTrackingState` | 끄면 `tracking`의 모든 장치가 `"unknown"`, `system`에서 `refresh_hz` / `frame_hz`가 빠짐 (형태 불변) |
 | `enableVoiceCommands` | 끄면 음성 인식 없음, `mode`는 `normal` 유지 |
 | `showControlPanel` | 끄면 헤드셋 톱니바퀴 패널 없음 |
 
@@ -94,7 +95,15 @@
       /* … 18개, i = 0..17 … */
     ]
   },
-  "mode": { "state": "normal", "seq": 0 }
+  "mode": { "state": "normal", "seq": 0 },
+  "tracking": {
+    "hmd":   { "position": "tracked", "rotation": "tracked",
+               "linear_velocity": [0.012, 0, -0.003], "angular_velocity": [0, 0.01, 0.35] },
+    "left":  { "position": "inferred", "rotation": "tracked",
+               "linear_velocity": [0.2, 0.05, 0], "angular_velocity": [0.1, 0, 0] },
+    "right": { "position": "none", "rotation": "none" }
+  },
+  "system": { "refresh_hz": 72, "frame_hz": 72 }
 }
 ```
 
@@ -298,6 +307,64 @@ Palm 관절은 랜드마크에서 제외 — palm은 별도 필드로 제공.)
 
 ---
 
+## `tracking` — 장치별 추적 상태
+
+헤드셋과 각 컨트롤러의 **그립 포즈**(`controllers[i].controller`로 나가는 포즈)에
+대해 런타임이 직접 알려주는 추적 상태. **매 프레임, 세 키 모두 항상** 들어간다.
+`hmd.tracked` / `controllers[i].tracked`와는 별개의 더 세밀한 신호이며, 그 플래그들의
+의미는 바뀌지 않는다.
+
+| 키 | 장치 |
+| --- | --- |
+| `hmd` | 헤드셋 (센터 아이 / 뷰 포즈, `hmd`와 같은 포즈) |
+| `left`, `right` | 해당 손 컨트롤러의 그립 포즈. 손(hand tracking)은 여기 없음 — 관절별 `valid`가 `hands`에 이미 있다 |
+
+각 항목:
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `position` | string | `"tracked"` \| `"inferred"` \| `"none"` \| `"unknown"` — 아래 표 |
+| `rotation` | string | 같은 값, 방향(회전)에 대해 |
+| `linear_velocity` | [x,y,z] | m/s, `robot_world`. **런타임이 그 프레임에 유효하다고 표시할 때만** 들어감 |
+| `angular_velocity` | [x,y,z] | rad/s, `robot_world`, 회전축 × 각속도 (오른손 법칙). **유효할 때만** |
+
+| 값 | 의미 (OpenXR `XrSpaceLocationFlags`) |
+| --- | --- |
+| `"tracked"` | `*_VALID`와 `*_TRACKED` 모두 — 이번 프레임에 실제로 추적됨 |
+| `"inferred"` | `*_VALID`만, `*_TRACKED` 아님 — 런타임이 값을 주지만 추정값. Quest 컨트롤러라면 보통 "헤드셋 카메라 시야 밖": 회전은 IMU로 계속 tracked, 위치는 inferred |
+| `"none"` | 유효하지 않음 — 런타임에 값이 없음. 꺼져 있거나 연결 안 된 컨트롤러는 `"none"` |
+| `"unknown"` | 앱이 런타임에 물어보지 못함: 기능 꺼짐, 세션이 아직 안 돎, 컨트롤러 그립 액션을 못 찾음, 호출 실패 |
+
+- **출처.** 앱이 매 프레임 직접 `xrLocateSpace`(`XrSpaceVelocity` 연결)를 호출한다.
+  헤드셋은 `VIEW` 레퍼런스 스페이스, 컨트롤러는 Unity가 컨트롤러 포즈를 읽는 것과
+  **같은 그립 포즈 액션**으로 만든 액션 스페이스. 앱 스페이스 기준, 그 프레임의
+  예측 표시 시각(발행되는 포즈가 가리키는 시각)에서 구한다. 이 프로젝트 자체
+  OpenXR 기능 **Tracking State (publisher)** (`TrackingStateFeature`)가 하며, 켜져
+  있어야 한다 (Full Setup이 켬).
+- **Unity 플래그를 쓰지 않는 이유.** Unity는 장치마다 `isTracked`와 Position /
+  Rotation 비트 하나씩만 준다. 네이티브 OpenXR 프로바이더가 OpenXR의 네 플래그에서
+  이것을 어떻게 만드는지는 문서화돼 있지 않다. 그래서 `tracked: true`이면서
+  `position: "inferred"`인 경우가 있을 수 있고 정상이다 — 둘 다 기록하고 후단에서 판단.
+- **속도 좌표계.** 위치와 같은 `robot_world` 좌표계·기저 변환. 각속도는 축 벡터라
+  쿼터니언의 벡터부처럼 변환된다. 속도는 런타임이 준 값이며 포즈 차분이 아니다.
+
+---
+
+## `system` — 헤드셋 전체 상태
+
+항상 들어가며, **각 멤버는 모를 때 빠진다** (`"system": {}`도 정상 프레임).
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `refresh_hz` | float | 디스플레이 주사율 (Unity XR 디스플레이 서브시스템 보고값) |
+| `frame_hz` | float | 이 프레임의 `1 / XrFrameState.predictedDisplayPeriod` — 런타임이 앱 프레임을 내주는 주기. OpenXR상 패널 주사율과 다를 수 있다. Tracking State 기능 필요 |
+
+- 앱의 실제 프레임레이트는 이미 스트림에 있다: 한 줄 = 앱 한 프레임이므로 연속한
+  줄의 `1 / Δtimestamp`가 앱이 실제로 돈 속도. 이것이 `frame_hz`보다 낮으면 앱이
+  프레임을 놓치는 것이고, `frame_hz` 자체가 떨어지면 런타임이 페이싱을 바꾼 것.
+
+---
+
 ## 파싱 분기 요약
 
 | 조건 | 출력 | 주의 |
@@ -308,3 +375,5 @@ Palm 관절은 랜드마크에서 제외 — palm은 별도 필드로 제공.)
 | 컨트롤러 미추적 | `{"side": …, "tracked": false}` | `controller` 이하 전부 키 없음 |
 | body 미추적 | `"body": {"tracked": false}` | `fidelity`/`confidence`/`joints` 키 없음 |
 | body 관절 `valid:false` | `{"i": n, "valid": false}` | `position`/`rotation` 키 없음 |
+| `tracking` 속도 무효 | 예: `{"position": "none", "rotation": "none"}` | `linear_velocity` / `angular_velocity` 키 없음 |
+| `system` 멤버 모름 | 예: `"system": {}` | 그 멤버 키 없음 |

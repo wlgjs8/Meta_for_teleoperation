@@ -57,5 +57,64 @@ namespace HandTrackingViz
         public bool secondaryButton;             // B / Y
         public bool menuButton;
         public bool thumbstickClicked;
+
+        // The physical controller picked this frame, whether or not it is
+        // tracked. Not serialized: TrackingStateSampler uses it to find the
+        // controller's grip-pose action.
+        public bool deviceFound;
+        public UnityEngine.XR.InputDevice device;
+    }
+
+    // How the runtime reports one component (position or rotation) of a pose,
+    // from the OpenXR XrSpaceLocationFlags:
+    //
+    //   Tracked   VALID and TRACKED — actively observed this frame
+    //   Inferred  VALID, not TRACKED — usable but estimated (e.g. a controller
+    //             out of the cameras' view: IMU + model)
+    //   None      not VALID — the runtime has no value
+    //   Unknown   the runtime could not be asked (feature off, no session yet,
+    //             no grip action found, locate failed)
+    //
+    // Wire names: "tracked" / "inferred" / "none" / "unknown" (SCHEMA.md).
+    public enum PoseTrackingState
+    {
+        Unknown = 0,
+        None = 1,
+        Inferred = 2,
+        Tracked = 3,
+    }
+
+    // The runtime's own report on one device pose for the current frame (see
+    // TrackingStateFeature). Velocities are only meaningful when their has* flag
+    // is set; they are in Unity convention (left-handed, Y-up) — TRACKING space
+    // as returned by the feature, Unity WORLD space once TrackingStateSampler has
+    // pushed them through the XR Origin.
+    public struct SpaceTrackingState
+    {
+        public PoseTrackingState position;
+        public PoseTrackingState rotation;
+        public bool hasLinearVelocity;
+        public Vector3 linearVelocity;           // m/s
+        public bool hasAngularVelocity;
+        public Vector3 angularVelocity;          // rad/s, axis * rate
+
+        public static SpaceTrackingState Unknown => default;   // both components Unknown
+
+        public static SpaceTrackingState NotLocated => new SpaceTrackingState
+        {
+            position = PoseTrackingState.None,
+            rotation = PoseTrackingState.None
+        };
+
+        public static string WireName(PoseTrackingState s)
+        {
+            switch (s)
+            {
+                case PoseTrackingState.Tracked: return "tracked";
+                case PoseTrackingState.Inferred: return "inferred";
+                case PoseTrackingState.None: return "none";
+                default: return "unknown";
+            }
+        }
     }
 }

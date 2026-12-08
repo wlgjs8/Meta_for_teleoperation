@@ -64,6 +64,8 @@ namespace HandTrackingViz
         {
             left.tracked = false;
             right.tracked = false;
+            left.deviceFound = false;
+            right.deviceFound = false;
         }
 
         private void FillSide(InputDeviceCharacteristics side, ControllerData data, Transform origin)
@@ -82,6 +84,8 @@ namespace HandTrackingViz
                 found = true;
                 break;
             }
+            data.deviceFound = found;
+            data.device = device;
             if (!found) { data.tracked = false; return; }
 
             // isTracked is the runtime's own "this pose is live" flag. A connected

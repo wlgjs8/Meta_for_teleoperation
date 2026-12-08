@@ -348,7 +348,38 @@ def build_frame(model: BodyModel, t: float, frame_index: int) -> dict:
         # Voice-command mode: pretend the operator says a command every 10 s,
         # alternating normal -> box -> normal ...
         "mode": {"state": "box" if int(t // 10) % 2 else "normal", "seq": int(t // 10)},
+        "tracking": mock_tracking(t),
+        "system": mock_system(t),
     }
+
+
+def mock_tracking(t: float) -> dict:
+    """Per-device tracking state. The right controller walks through every value
+    on a 20 s cycle (tracked 14 s, inferred 3 s, none 2 s, unknown 1 s), so a
+    receiver can be checked against each case; the rest stay tracked."""
+    def device(position: str, rotation: str, moving: bool = True) -> dict:
+        entry = {"position": position, "rotation": rotation}
+        if moving and position != "none":
+            entry["linear_velocity"] = [fmt(0.2 * math.cos(t)), fmt(0.1 * math.sin(t)), 0.0]
+        if moving and rotation != "none":
+            entry["angular_velocity"] = [0.0, 0.0, fmt(0.3 * math.sin(t * 0.5))]
+        return entry
+
+    phase = t % 20.0
+    if phase < 14.0:
+        right = device("tracked", "tracked")
+    elif phase < 17.0:
+        right = device("inferred", "tracked")
+    elif phase < 19.0:
+        right = device("none", "none", moving=False)
+    else:
+        right = {"position": "unknown", "rotation": "unknown"}
+    return {"hmd": device("tracked", "tracked"), "left": device("tracked", "tracked"), "right": right}
+
+
+def mock_system(t: float) -> dict:
+    """Headset-wide state, as the real publisher sends it (each member optional)."""
+    return {"refresh_hz": 72, "frame_hz": 72}
 
 
 # --------------------------------------------------------------------------

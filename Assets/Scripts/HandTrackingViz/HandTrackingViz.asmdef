@@ -4,6 +4,7 @@
     "references": [
         "Unity.XR.Hands",
         "Unity.XR.OpenXR",
+        "Unity.InputSystem",
         "Unity.XR.ARFoundation",
         "UnityEngine.UI",
         "Unity.TextMeshPro"

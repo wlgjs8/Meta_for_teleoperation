@@ -38,6 +38,7 @@ namespace HandTrackingViz.EditorTools
             "UnityEngine.XR.OpenXR.Features.Meta.ARSessionFeature",             // Meta Quest: Session (required by the AR/passthrough features)
             "UnityEngine.XR.OpenXR.Features.CompositionLayers.OpenXRCompositionLayersFeature", // Composition Layers Support (required because the com.unity.xr.compositionlayers package is present)
             "HandTrackingViz.BodyTrackingFeature",                              // Meta Inside-Out Body Tracking (this project's own feature; publishes the upper-body skeleton)
+            "HandTrackingViz.TrackingStateFeature",                             // Tracking State (this project's own feature; publishes "tracking" and system.frame_hz)
             // Interaction profiles — keep OpenXR project validation happy / allow controller fallback.
             "UnityEngine.XR.OpenXR.Features.Interactions.HandCommonPosesInteraction",
             "UnityEngine.XR.OpenXR.Features.Interactions.OculusTouchControllerProfile",

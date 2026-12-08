@@ -55,6 +55,13 @@ namespace HandTrackingViz
     ///   - mode is the operator mode switched by voice ("hey why" + "normal" /
     ///     "box", see VoiceCommandListener): {"state": "normal"|"box", "seq": n},
     ///     present in every frame; seq counts accepted voice commands.
+    ///   - tracking is the runtime's own report on the headset and both
+    ///     controller grip poses (TrackingStateFeature): position and rotation
+    ///     each "tracked" / "inferred" / "none" / "unknown", plus velocities when
+    ///     valid. Always present with hmd/left/right, independent of the
+    ///     "tracked" flags above, which keep their meaning.
+    ///   - system carries headset-wide state (display / frame rate, ...); each
+    ///     member is omitted while unknown.
     ///   - Untracked HMD -> {"tracked": false}; a landmark, palm or controller
     ///     pose with "valid": false omits its position/rotation.
     ///   - Floats are formatted "0.######" (&lt;=6 decimals, InvariantCulture).
@@ -103,6 +110,14 @@ namespace HandTrackingViz
                  "permission on the first frame this is needed.")]
         public bool publishBody = true;
 
+        [Header("Tracking state")]
+        [Tooltip("Publish the runtime's own tracking state for the headset and both controllers " +
+                 "(position / rotation each tracked, inferred or none, plus velocities) under " +
+                 "\"tracking\", and the display / frame rate under \"system\". Needs the " +
+                 "\"Tracking State (publisher)\" OpenXR feature. Turning this off reports every " +
+                 "device as \"unknown\" — the fields stay, so the schema shape is unchanged.")]
+        public bool publishTrackingState = true;
+
         [Header("Status HUD")]
         [Tooltip("Show four head-locked dots in the top-centre of the view: HMD, left, " +
                  "right (hand or controller) and receiver connection. Green = tracked / " +
@@ -141,9 +156,11 @@ namespace HandTrackingViz
         readonly ControllerData m_RightController = new ControllerData();
         readonly BodyLandmarkProvider m_BodyProvider = new BodyLandmarkProvider();
         readonly BodyLandmarkFrame m_Body = new BodyLandmarkFrame();
+        readonly TrackingStateSampler m_TrackingSampler = new TrackingStateSampler();
         StatusIndicator m_StatusHud;
         bool m_ControllerSamplingFailed;
         bool m_BodySamplingFailed;
+        bool m_TrackingSamplingFailed;
 
         // Reused each frame (built on the main thread only).
         readonly StringBuilder m_Sb = new StringBuilder(4096);
@@ -296,6 +313,29 @@ namespace HandTrackingViz
                     m_BodySamplingFailed = true;   // log once, not every frame
                     Debug.LogError($"[PoseFramePublisher] body sampling failed, publishing the body as " +
                                    $"untracked from here on. Hands/HMD/controllers are unaffected. {e}");
+                }
+            }
+
+            // Tracking state is diagnostic, sampled after the controllers (it
+            // needs the controller each side picked) and guarded on the same
+            // terms: trouble here costs the "tracking"/"system" detail, never
+            // the poses.
+            try
+            {
+                if (publishTrackingState && !m_TrackingSamplingFailed)
+                    m_TrackingSampler.Sample(trackingOrigin, m_LeftController, m_RightController,
+                                             publishControllers && !m_ControllerSamplingFailed);
+                else
+                    m_TrackingSampler.Clear();
+            }
+            catch (Exception e)
+            {
+                m_TrackingSampler.Clear();
+                if (!m_TrackingSamplingFailed)
+                {
+                    m_TrackingSamplingFailed = true;   // log once, then stop trying
+                    Debug.LogError($"[PoseFramePublisher] tracking-state sampling failed, publishing it as " +
+                                   $"unknown from here on. Poses are unaffected. {e}");
                 }
             }
 
@@ -469,6 +509,23 @@ namespace HandTrackingViz
             sb.Append("\"mode\":{\"state\":\"").Append(OperatorState.WireName(OperatorState.Mode))
               .Append("\",\"seq\":").Append(OperatorState.Seq.ToString(Inv)).Append('}');
 
+            // tracking: the runtime's own per-device tracking state. After every
+            // earlier field, so each keeps its position; additive like body/mode.
+            sb.Append(",\"tracking\":{\"hmd\":");
+            AppendSpaceState(sb, m_TrackingSampler.Hmd);
+            sb.Append(",\"left\":");
+            AppendSpaceState(sb, m_TrackingSampler.Left);
+            sb.Append(",\"right\":");
+            AppendSpaceState(sb, m_TrackingSampler.Right);
+            sb.Append('}');
+
+            // system: headset-wide state that bears on stream quality. Each
+            // member is omitted while unknown, so the object itself is always
+            // present (possibly empty).
+            sb.Append(",\"system\":{");
+            AppendSystem(sb);
+            sb.Append('}');
+
             sb.Append('}');
             sb.Append('\n');   // NDJSON line terminator
             return sb.ToString();
@@ -587,6 +644,43 @@ namespace HandTrackingViz
             sb.Append('}');
         }
 
+        // One device in "tracking": {"position", "rotation"} always (tracked /
+        // inferred / none / unknown); "linear_velocity" (m/s) and
+        // "angular_velocity" (rad/s, axis * rate) only when the runtime marked
+        // them valid this frame — the same omission rule as a pose's
+        // position/rotation. Both in robot_world.
+        static void AppendSpaceState(StringBuilder sb, SpaceTrackingState s)
+        {
+            sb.Append("{\"position\":\"").Append(SpaceTrackingState.WireName(s.position))
+              .Append("\",\"rotation\":\"").Append(SpaceTrackingState.WireName(s.rotation)).Append('"');
+            if (s.hasLinearVelocity)
+            {
+                sb.Append(",\"linear_velocity\":"); AppendVec3(sb, s.linearVelocity);
+            }
+            if (s.hasAngularVelocity)
+            {
+                sb.Append(",\"angular_velocity\":"); AppendAxial(sb, s.angularVelocity);
+            }
+            sb.Append('}');
+        }
+
+        // Members of "system", comma-separated, each only when known.
+        void AppendSystem(StringBuilder sb)
+        {
+            bool first = true;
+            if (m_TrackingSampler.RefreshHz > 0f)
+                AppendMember(sb, ref first, "refresh_hz").Append(m_TrackingSampler.RefreshHz.ToString("0.##", Inv));
+            if (m_TrackingSampler.FrameHz > 0f)
+                AppendMember(sb, ref first, "frame_hz").Append(m_TrackingSampler.FrameHz.ToString("0.##", Inv));
+        }
+
+        static StringBuilder AppendMember(StringBuilder sb, ref bool first, string name)
+        {
+            if (!first) sb.Append(',');
+            first = false;
+            return sb.Append('"').Append(name).Append("\":");
+        }
+
         static string FidelityName(BodyTrackingFidelity fidelity)
         {
             switch (fidelity)
@@ -631,6 +725,19 @@ namespace HandTrackingViz
             sb.Append(v.z.ToString(NumFmt, Inv)).Append(',');
             sb.Append((-v.x).ToString(NumFmt, Inv)).Append(',');
             sb.Append(v.y.ToString(NumFmt, Inv));
+            sb.Append(']');
+        }
+
+        // An AXIAL vector (angular velocity: axis * rate) as an [x, y, z] array in
+        // the robot_world frame. It changes basis like a quaternion's vector part,
+        // not like a position, because the handedness flips:
+        // (x, y, z)_unity -> (-z, x, -y) — compare AppendQuat.
+        static void AppendAxial(StringBuilder sb, Vector3 v)
+        {
+            sb.Append('[');
+            sb.Append((-v.z).ToString(NumFmt, Inv)).Append(',');
+            sb.Append(v.x.ToString(NumFmt, Inv)).Append(',');
+            sb.Append((-v.y).ToString(NumFmt, Inv));
             sb.Append(']');
         }
 
