@@ -379,7 +379,7 @@ def mock_tracking(t: float) -> dict:
 
 def mock_system(t: float) -> dict:
     """Headset-wide state, as the real publisher sends it (each member optional)."""
-    return {"refresh_hz": 72, "frame_hz": 72}
+    return {"refresh_hz": 72, "frame_hz": 72, "wifi_lock": "low_latency"}
 
 
 # --------------------------------------------------------------------------

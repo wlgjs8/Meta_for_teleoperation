@@ -118,6 +118,12 @@ namespace HandTrackingViz
                  "device as \"unknown\" — the fields stay, so the schema shape is unchanged.")]
         public bool publishTrackingState = true;
 
+        [Header("Wi-Fi")]
+        [Tooltip("Hold an Android Wi-Fi lock in low-latency mode (WIFI_MODE_FULL_LOW_LATENCY) " +
+                 "while the app is in the foreground, so Wi-Fi power save does not bunch the " +
+                 "stream into bursts. Released on pause / quit. Reported as system.wifi_lock.")]
+        public bool holdWifiLowLatencyLock = true;
+
         [Header("Status HUD")]
         [Tooltip("Show four head-locked dots in the top-centre of the view: HMD, left, " +
                  "right (hand or controller) and receiver connection. Green = tracked / " +
@@ -157,6 +163,7 @@ namespace HandTrackingViz
         readonly BodyLandmarkProvider m_BodyProvider = new BodyLandmarkProvider();
         readonly BodyLandmarkFrame m_Body = new BodyLandmarkFrame();
         readonly TrackingStateSampler m_TrackingSampler = new TrackingStateSampler();
+        readonly WifiLowLatencyLock m_WifiLock = new WifiLowLatencyLock();
         StatusIndicator m_StatusHud;
         bool m_ControllerSamplingFailed;
         bool m_BodySamplingFailed;
@@ -234,10 +241,33 @@ namespace HandTrackingViz
             m_SendThread.Start();
 
             Debug.Log($"[PoseFramePublisher] TCP NDJSON server listening on 0.0.0.0:{port}.");
+
+            if (holdWifiLowLatencyLock)
+                m_WifiLock.Acquire();
+        }
+
+        // The Wi-Fi lock is held only while the app is in the foreground:
+        // released when the app is paused (headset off, app switched away) and
+        // taken again on resume. Android would ignore it in the background
+        // anyway; releasing it keeps the intent explicit and the radio's power
+        // management untouched while nothing is being streamed.
+        void OnApplicationPause(bool paused)
+        {
+            if (paused)
+                m_WifiLock.Release();
+            else if (holdWifiLowLatencyLock && isActiveAndEnabled)
+                m_WifiLock.Acquire();
+        }
+
+        void OnApplicationQuit()
+        {
+            m_WifiLock.Release();
         }
 
         void OnDisable()
         {
+            m_WifiLock.Release();
+
             m_Running = false;
             m_PayloadReady.Set();                     // wake the send thread so it can exit
             try { m_Listener?.Stop(); } catch { /* ignore */ }   // unblocks AcceptTcpClient
@@ -672,6 +702,7 @@ namespace HandTrackingViz
                 AppendMember(sb, ref first, "refresh_hz").Append(m_TrackingSampler.RefreshHz.ToString("0.##", Inv));
             if (m_TrackingSampler.FrameHz > 0f)
                 AppendMember(sb, ref first, "frame_hz").Append(m_TrackingSampler.FrameHz.ToString("0.##", Inv));
+            AppendMember(sb, ref first, "wifi_lock").Append('"').Append(m_WifiLock.WireName).Append('"');
         }
 
         static StringBuilder AppendMember(StringBuilder sb, ref bool first, string name)

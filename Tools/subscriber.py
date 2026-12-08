@@ -36,7 +36,7 @@ One line carries the whole device state:
                              "linear_velocity": [x,y,z], "angular_velocity": [x,y,z] },
                   "left":  { "position": "inferred", "rotation": "tracked", ... },
                   "right": { "position": "none", "rotation": "none" } },
-    "system": { "refresh_hz": 72, "frame_hz": 72 }
+    "system": { "refresh_hz": 72, "frame_hz": 72, "wifi_lock": "low_latency" }
   }
 
 Hands vs controllers vs body: all three are INDEPENDENT, not a mode switch. Any
@@ -57,7 +57,8 @@ controller's grip pose are tracked this frame: position and rotation each
 "tracked" (observed), "inferred" (estimated, e.g. controller out of camera view),
 "none" or "unknown" (the app could not ask), plus velocities when valid. It is
 finer than, and independent of, the "tracked" flags. "system" carries the display
-refresh rate and the rate the runtime paces the app at (each member optional).
+refresh rate, the rate the runtime paces the app at and whether the app holds
+its low-latency Wi-Fi lock (each member optional).
 
 Frame: every pose/landmark is in the "robot_world" frame — RIGHT-HANDED,
 +X forward, +Y left, +Z up (FLU, ROS REP-103 style), meters. The publisher

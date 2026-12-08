@@ -18,13 +18,15 @@
 
 퍼블리셔(`PoseFramePublisher`)는 `SampleScene`의 `PosePublisher` 오브젝트로 씬에
 이미 배선돼 있어 수동 작업이 필요 없고, 갓 빌드한 APK가 바로 송신을 시작한다.
-필요한 권한(`INTERNET`, `com.oculus.permission.HAND_TRACKING`,
+필요한 권한(`INTERNET`, `WAKE_LOCK`, `com.oculus.permission.HAND_TRACKING`,
 `com.oculus.permission.BODY_TRACKING`)은 빌드 시 매니페스트에 자동 주입된다.
+`WAKE_LOCK`은 아래 Wi-Fi 락용이며 설치 시 대화상자 없이 허용된다.
 
 | Inspector 스위치 (`PosePublisher`) | 효과 |
 | --- | --- |
 | `publishBody` | 끄면 `body`가 `tracked: false`로 남음 (형태 불변) |
 | `publishTrackingState` | 끄면 `tracking`의 모든 장치가 `"unknown"`, `system`에서 `refresh_hz` / `frame_hz`가 빠짐 (형태 불변) |
+| `holdWifiLowLatencyLock` | 끄면 Wi-Fi 락을 잡지 않음, `system.wifi_lock`은 `"off"` |
 | `enableVoiceCommands` | 끄면 음성 인식 없음, `mode`는 `normal` 유지 |
 | `showControlPanel` | 끄면 헤드셋 톱니바퀴 패널 없음 |
 
@@ -103,7 +105,7 @@
                "linear_velocity": [0.2, 0.05, 0], "angular_velocity": [0.1, 0, 0] },
     "right": { "position": "none", "rotation": "none" }
   },
-  "system": { "refresh_hz": 72, "frame_hz": 72 }
+  "system": { "refresh_hz": 72, "frame_hz": 72, "wifi_lock": "low_latency" }
 }
 ```
 
@@ -352,13 +354,22 @@ Palm 관절은 랜드마크에서 제외 — palm은 별도 필드로 제공.)
 
 ## `system` — 헤드셋 전체 상태
 
-항상 들어가며, **각 멤버는 모를 때 빠진다** (`"system": {}`도 정상 프레임).
+항상 들어가며, **`wifi_lock`을 뺀 각 멤버는 모를 때 빠진다** — 수신 측은 다른
+멤버가 있다고 가정하면 안 된다.
 
 | 필드 | 타입 | 설명 |
 | --- | --- | --- |
 | `refresh_hz` | float | 디스플레이 주사율 (Unity XR 디스플레이 서브시스템 보고값) |
 | `frame_hz` | float | 이 프레임의 `1 / XrFrameState.predictedDisplayPeriod` — 런타임이 앱 프레임을 내주는 주기. OpenXR상 패널 주사율과 다를 수 있다. Tracking State 기능 필요 |
+| `wifi_lock` | string | 앱이 잡고 있는 Android Wi-Fi 락: `"low_latency"` (`WIFI_MODE_FULL_LOW_LATENCY`, Android 10+), `"high_perf"` (구버전 Android), `"off"` (안 잡음: 일시정지·비활성·Android 아님), `"failed"` (잡지 못함). 항상 들어감 |
 
+- **Wi-Fi 락.** 락이 없을 때 Quest 3에서 줄이 몰려서 왔다: Wi-Fi 절전으로 인한
+  40–80 ms 공백, 그리고 20초마다 OS 주기 스캔으로 인한 130–150 ms 공백 묶음. 앱은
+  시작·복귀할 때 락을 잡고 일시정지·종료 때 놓는다. Android는 헤드셋이 AP에 연결돼
+  있고, 화면이 켜져 있고, 앱이 포그라운드일 때만 적용한다. 배터리·처리량을 조금
+  희생해 지연을 줄이며 스캔 빈도를 줄일 *수도* 있다 — 20초 공백이 사라지는지는
+  측정해 봐야 한다. `"low_latency"`는 락을 잡고 있다는 뜻이지 그 순간 Android가
+  적용 중이라는 뜻은 아니다. USB(`adb forward`)에서는 상관없다.
 - 앱의 실제 프레임레이트는 이미 스트림에 있다: 한 줄 = 앱 한 프레임이므로 연속한
   줄의 `1 / Δtimestamp`가 앱이 실제로 돈 속도. 이것이 `frame_hz`보다 낮으면 앱이
   프레임을 놓치는 것이고, `frame_hz` 자체가 떨어지면 런타임이 페이싱을 바꾼 것.
@@ -376,4 +387,4 @@ Palm 관절은 랜드마크에서 제외 — palm은 별도 필드로 제공.)
 | body 미추적 | `"body": {"tracked": false}` | `fidelity`/`confidence`/`joints` 키 없음 |
 | body 관절 `valid:false` | `{"i": n, "valid": false}` | `position`/`rotation` 키 없음 |
 | `tracking` 속도 무효 | 예: `{"position": "none", "rotation": "none"}` | `linear_velocity` / `angular_velocity` 키 없음 |
-| `system` 멤버 모름 | 예: `"system": {}` | 그 멤버 키 없음 |
+| `system` 멤버 모름 | 예: `"system": {"wifi_lock": "off"}` | 그 멤버 키 없음 |

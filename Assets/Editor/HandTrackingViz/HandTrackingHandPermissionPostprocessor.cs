@@ -13,6 +13,7 @@ namespace HandTrackingViz.EditorTools
     ///   &lt;uses-permission android:name="com.oculus.permission.HAND_TRACKING" /&gt;
     ///   &lt;uses-permission android:name="com.oculus.permission.BODY_TRACKING" /&gt;
     ///   &lt;uses-permission android:name="android.permission.INTERNET" /&gt;
+    ///   &lt;uses-permission android:name="android.permission.WAKE_LOCK" /&gt;
     ///   &lt;uses-feature android:name="oculus.software.handtracking" android:required="false" /&gt;
     ///   &lt;uses-feature android:name="com.oculus.software.body_tracking" android:required="false" /&gt;
     ///
@@ -22,6 +23,10 @@ namespace HandTrackingViz.EditorTools
     /// (<see cref="HandTrackingViz.BodyTrackingFeature"/>), so declaring it is entirely
     /// on us. It is also a runtime permission: the manifest entry only makes the
     /// consent dialog possible, and BodyLandmarkProvider raises it on first use.
+    ///
+    /// WAKE_LOCK is what an Android WifiLock needs: PoseFramePublisher holds one in
+    /// low-latency mode while in the foreground (<see cref="HandTrackingViz.WifiLowLatencyLock"/>).
+    /// It is a normal permission, granted at install without a dialog.
     ///
     /// (The OpenXR hand-tracking feature also injects the hand permission; that part is
     /// a belt-and-suspenders safeguard. The whole postprocessor is idempotent — it will
@@ -35,6 +40,7 @@ namespace HandTrackingViz.EditorTools
         const string BodyTrackingPermission = "com.oculus.permission.BODY_TRACKING";
         const string BodyTrackingFeature = "com.oculus.software.body_tracking";
         const string InternetPermission = "android.permission.INTERNET"; // required by PoseFramePublisher's TCP server
+        const string WakeLockPermission = "android.permission.WAKE_LOCK"; // required by WifiLowLatencyLock (WifiLock.acquire)
 
         public int callbackOrder => 1;
 
@@ -57,13 +63,14 @@ namespace HandTrackingViz.EditorTools
             AddUsesPermission(doc, manifest, HandTrackingPermission);
             AddUsesPermission(doc, manifest, BodyTrackingPermission);
             AddUsesPermission(doc, manifest, InternetPermission);
+            AddUsesPermission(doc, manifest, WakeLockPermission);
             AddUsesFeature(doc, manifest, HandTrackingFeature, required: false);
             // required=false so the app still installs on headsets without body
             // tracking — there it simply publishes the body as tracked:false.
             AddUsesFeature(doc, manifest, BodyTrackingFeature, required: false);
 
             doc.Save(manifestPath);
-            Debug.Log("[HandTrackingViz] Hand-tracking and body-tracking permissions/features ensured in AndroidManifest.xml.");
+            Debug.Log("[HandTrackingViz] Hand-tracking, body-tracking, internet and wake-lock permissions/features ensured in AndroidManifest.xml.");
         }
 
         static void AddUsesPermission(XmlDocument doc, XmlElement manifest, string permission)

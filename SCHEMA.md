@@ -19,14 +19,16 @@ Wire format of the stream the headset sends.
 The publisher (`PoseFramePublisher`) is already wired into the scene as the
 `PosePublisher` object in `SampleScene`, so no manual setup is needed — a
 freshly built APK starts streaming immediately. The required permissions
-(`INTERNET`, `com.oculus.permission.HAND_TRACKING`,
+(`INTERNET`, `WAKE_LOCK`, `com.oculus.permission.HAND_TRACKING`,
 `com.oculus.permission.BODY_TRACKING`) are injected into the manifest
-automatically at build time.
+automatically at build time. `WAKE_LOCK` is for the Wi-Fi lock below and is
+granted at install, without a dialog.
 
 | Inspector switch (on `PosePublisher`) | Effect |
 | --- | --- |
 | `publishBody` | Off → `body` stays as `tracked: false` (shape unchanged) |
 | `publishTrackingState` | Off → every device in `tracking` is `"unknown"` and `system` loses `refresh_hz` / `frame_hz` (shape unchanged) |
+| `holdWifiLowLatencyLock` | Off → no Wi-Fi lock is taken; `system.wifi_lock` stays `"off"` |
 | `enableVoiceCommands` | Off → no voice recognition, `mode` stays `normal` |
 | `showControlPanel` | Off → no gear panel on the headset |
 
@@ -108,7 +110,7 @@ automatically at build time.
                "linear_velocity": [0.2, 0.05, 0], "angular_velocity": [0.1, 0, 0] },
     "right": { "position": "none", "rotation": "none" }
   },
-  "system": { "refresh_hz": 72, "frame_hz": 72 }
+  "system": { "refresh_hz": 72, "frame_hz": 72, "wifi_lock": "low_latency" }
 }
 ```
 
@@ -377,14 +379,24 @@ Each entry:
 
 ## `system` — headset-wide state
 
-Always present; **each member is omitted while unknown** (so `"system": {}` is a
-valid frame).
+Always present; **each member except `wifi_lock` is omitted while unknown** — a
+receiver must not assume any other member is there.
 
 | Field | Type | Description |
 | --- | --- | --- |
 | `refresh_hz` | float | Display refresh rate, as Unity's XR display subsystem reports it |
 | `frame_hz` | float | `1 / XrFrameState.predictedDisplayPeriod` of this frame — the rate the runtime is pacing the app's frames at. OpenXR allows it to differ from the panel's refresh. Needs the Tracking State feature |
+| `wifi_lock` | string | Android Wi-Fi lock the app holds: `"low_latency"` (`WIFI_MODE_FULL_LOW_LATENCY`, Android 10+), `"high_perf"` (older Android), `"off"` (not held: paused, disabled, or not Android) or `"failed"` (could not be taken). Always present |
 
+- **Wi-Fi lock.** Without it Quest 3 delivered the lines in bursts: 40–80 ms gaps
+  from Wi-Fi power save, and every 20 s a run of 130–150 ms gaps from the OS's
+  periodic scan. The app takes the lock when it starts or resumes and releases it
+  on pause / quit. Android applies it only while the headset is connected to an
+  access point, the display is on and the app is in the foreground; it lowers
+  latency at some cost in battery and throughput and *may* reduce scan frequency —
+  whether the 20 s gaps disappear is to be measured. `"low_latency"` means the
+  lock is held, not that Android is applying it at that moment. Over USB
+  (`adb forward`) it is irrelevant.
 - The app's actual frame rate is in the stream already: each line is one app frame,
   so `1 / Δtimestamp` between consecutive lines is the rate the app really ran at.
   Below `frame_hz` ⇒ the app is missing frames; `frame_hz` itself dropping ⇒ the
@@ -403,4 +415,4 @@ valid frame).
 | Body not tracked | `"body": {"tracked": false}` | No `fidelity`/`confidence`/`joints` keys |
 | Body joint `valid:false` | `{"i": n, "valid": false}` | No `position`/`rotation` keys |
 | `tracking` velocity not valid | e.g. `{"position": "none", "rotation": "none"}` | No `linear_velocity` / `angular_velocity` keys |
-| `system` member unknown | e.g. `"system": {}` | That member's key is absent |
+| `system` member unknown | e.g. `"system": {"wifi_lock": "off"}` | That member's key is absent |
