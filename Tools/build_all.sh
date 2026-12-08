@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build both headset APKs from THIS single source tree, injecting each app's
+# Build the three headset APKs from THIS single source tree, injecting each app's
 # identity at build time so ProjectSettings.asset is never edited in the working
 # tree. See Assets/Editor/BuildAndroid.cs.
 #
@@ -14,8 +14,8 @@ UNITY="${UNITY:?set UNITY to the Unity 6000.2.12f1 executable, e.g. UNITY=~/Unit
 OUT="$PROJECT/Build"
 
 build() {
-  local out="$1" product="$2" appid="$3" handviz="$4"
-  echo ">>> building $product ($appid, handVisualization=$handviz) -> $out"
+  local out="$1" product="$2" appid="$3" handviz="$4" umi="$5"
+  echo ">>> building $product ($appid, handVisualization=$handviz, umi=$umi) -> $out"
   "$UNITY" -quit -batchmode -nographics \
     -projectPath "$PROJECT" \
     -buildTarget Android \
@@ -24,6 +24,7 @@ build() {
     -productName "$product" \
     -applicationIdentifier "$appid" \
     -handVisualization "$handviz" \
+    -umi "$umi" \
     -logFile -
 }
 
@@ -33,10 +34,16 @@ build() {
 # redundant but keeps both invocations symmetric and self-documenting — the same
 # reason handVisualization=on is spelled out below even though it is the default.
 #
-# handVisualization is the one FUNCTIONAL difference between the two APKs: the
-# controller build does not draw the hand skeleton, so putting a controller down
-# no longer makes hands appear. Both APKs publish identical data over TCP.
-build "$OUT/Meta_with_hands.apk"       "Meta with hands"      com.dongridong.metahand       on
-build "$OUT/Meta_with_controllers.apk" "Meta with controller" com.dongridong.metacontroller off
+# handVisualization is the one FUNCTIONAL difference between the hands and the
+# controller APK: the controller build does not draw the hand skeleton, so
+# putting a controller down no longer makes hands appear. Both publish identical
+# data over TCP.
+#
+# umi=on makes the third APK, for the hand-held UMI data-collection rig: the
+# controller build plus PC -> headset recorder messages, three-level controller
+# dots, a recorder mark, haptics and a "recorder" echo in every frame (UmiRig).
+build "$OUT/Meta_with_hands.apk"       "Meta with hands"      com.dongridong.metahand       on  off
+build "$OUT/Meta_with_controllers.apk" "Meta with controller" com.dongridong.metacontroller off off
+build "$OUT/Meta_with_UMI.apk"         "Meta with UMI"        com.dongridong.metaumi        off on
 
 echo ">>> done. APKs in $OUT"

@@ -20,6 +20,14 @@ the panel is all "ok" here but shows drift against the real headset, the problem
 in the device data or the publisher — not in the viewer. If it already misbehaves
 here, the receiver is at fault.
 
+`--umi` behaves like the "Meta with UMI" build: it also READS newline-terminated
+JSON lines from each client ({"type": "recording", "recording": true,
+"episode": 12, "text": "..."}, see SCHEMA.md "PC -> headset"), prints what the
+headset would do (HUD mark, haptics) and adds the "recorder" echo to every frame:
+
+    python Tools/mock_publisher.py --port 5556 --umi
+    python Tools/subscriber.py --host 127.0.0.1 --port 5556 --demo-recording 5
+
 `--fault` deliberately breaks one thing at a time, so you can confirm the checks
 actually fire before trusting them on real data:
 
@@ -399,15 +407,75 @@ def mock_system(t: float) -> dict:
     }
 
 
+class MockRecorder:
+    """The headset side of SCHEMA.md "PC -> headset" (UmiRig), for receivers to test against."""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.state = "unknown"
+        self.episode: Optional[int] = None
+        self.received = 0
+        self.source = None
+
+    def on_line(self, addr, line: str) -> None:
+        if not line:
+            return
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            print(f"[mock] PC message ignored (not JSON): {line[:80]}")
+            return
+        if not isinstance(msg, dict) or msg.get("type") != "recording":
+            print(f"[mock] PC message ignored (type {msg.get('type') if isinstance(msg, dict) else '?'})")
+            return
+        if not isinstance(msg.get("recording"), bool):
+            print("[mock] PC message ignored (\"recording\" true/false is required)")
+            return
+        episode = msg.get("episode")
+        episode = episode if isinstance(episode, int) and not isinstance(episode, bool) and episode >= 0 else None
+        text = "".join(c for c in str(msg.get("text") or "") if c.isprintable())[:24]
+        with self.lock:
+            before = self.state
+            self.state = "recording" if msg["recording"] else "idle"
+            self.episode = episode
+            self.received += 1
+            self.source = addr
+        if self.state == "recording" and before != "recording":
+            print(f"[mock] HAPTIC both controllers: 1 x 150 ms   (recording starts, episode {episode})")
+        elif self.state == "idle" and before == "recording":
+            print("[mock] HAPTIC both controllers: 2 x 80 ms    (recording stops)")
+        print(f"[mock] HUD mark: {self.state}" + (f"  REC #{episode} {text}" if self.state == "recording" else ""))
+
+    def on_disconnect(self, addr) -> None:
+        with self.lock:
+            if addr != self.source or self.state == "unknown":
+                return
+            was_recording = self.state == "recording"
+            self.state, self.episode, self.source = "unknown", None, None
+        if was_recording:
+            print("[mock] HAPTIC both controllers: 2 x 80 ms    (recorder gone while recording)")
+        print("[mock] HUD mark: hidden (recorder disconnected)")
+
+    def echo(self) -> dict:
+        with self.lock:
+            out = {"state": self.state}
+            if self.episode is not None:
+                out["episode"] = self.episode
+            out["received"] = self.received
+            return out
+
+
 # --------------------------------------------------------------------------
 # Server — same publish-and-forget broadcast model as the real publisher
 # --------------------------------------------------------------------------
 
 class MockPublisher:
-    def __init__(self, port: int, rate: float, fault: str) -> None:
+    def __init__(self, port: int, rate: float, fault: str, umi: bool = False) -> None:
         self.port = port
         self.rate = rate
         self.model = BodyModel(fault)
+        self.umi = umi
+        self.recorder = MockRecorder() if umi else None
         self.clients: List[socket.socket] = []
         self.lock = threading.Lock()
         self.stop = threading.Event()
@@ -442,6 +510,27 @@ class MockPublisher:
             with self.lock:
                 self.clients.append(sock)
             print(f"[mock] client connected: {addr}")
+            if self.recorder is not None:
+                threading.Thread(target=self._read_loop, args=(sock, addr), daemon=True).start()
+
+    def _read_loop(self, sock: socket.socket, addr) -> None:
+        """UMI build only: PC -> headset lines, as PoseFramePublisher.ReadLoop."""
+        buf = b""
+        try:
+            while not self.stop.is_set():
+                chunk = sock.recv(4096)
+                if not chunk:
+                    break
+                buf += chunk
+                while b"\n" in buf:
+                    line, buf = buf.split(b"\n", 1)
+                    if len(line) <= 1024:
+                        self.recorder.on_line(addr, line.decode("utf-8", "replace").strip())
+                if len(buf) > 1024:
+                    buf = b""   # over-long line: dropped, like the headset
+        except OSError:
+            pass
+        self.recorder.on_disconnect(addr)
 
     def _publish_loop(self) -> None:
         period = 1.0 / self.rate
@@ -449,8 +538,10 @@ class MockPublisher:
         index = 0
         while not self.stop.is_set():
             t = time.monotonic() - start
-            payload = (json.dumps(build_frame(self.model, t, index),
-                                  separators=(",", ":")) + "\n").encode("utf-8")
+            frame = build_frame(self.model, t, index)
+            if self.recorder is not None:
+                frame["recorder"] = self.recorder.echo()
+            payload = (json.dumps(frame, separators=(",", ":")) + "\n").encode("utf-8")
             index += 1
 
             with self.lock:
@@ -476,11 +567,14 @@ def main() -> None:
         description="Synthetic Meta Quest pose publisher (SCHEMA.md compatible).")
     parser.add_argument("--port", type=int, default=5556, help="listen port (default 5556)")
     parser.add_argument("--rate", type=float, default=72.0, help="frames per second (default 72)")
+    parser.add_argument("--umi", action="store_true",
+                        help="act as the 'Meta with UMI' build: read PC -> headset recording "
+                             "messages and echo them as \"recorder\"")
     parser.add_argument("--fault", default="none",
                         choices=("none", "stretch", "nonunit", "swap"),
                         help="inject a specific defect so receiver checks can be proven to fire")
     args = parser.parse_args()
-    MockPublisher(args.port, args.rate, args.fault).serve_forever()
+    MockPublisher(args.port, args.rate, args.fault, args.umi).serve_forever()
 
 
 if __name__ == "__main__":

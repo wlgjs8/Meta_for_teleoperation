@@ -23,7 +23,9 @@ namespace HandTrackingViz
     ///   Sockets   : TCP_NODELAY = true, SendTimeout = 2000 ms.
     ///   Model     : publish-and-forget broadcast — the newest frame is written
     ///               to every connected client; slow/broken clients are dropped
-    ///               (their frames are lost). The server only writes, never reads.
+    ///               (their frames are lost). The server only writes, except in
+    ///               the UMI build, where one reader thread per client takes
+    ///               PC -> headset JSON lines (UmiRig); the send path is the same.
     ///
     /// Rate (SCHEMA.md):
     ///   - One JSON line is built PER RENDER FRAME on the main thread (Update)
@@ -183,6 +185,12 @@ namespace HandTrackingViz
         FramePacing m_FramePacing;
         bool m_SystemSamplingFailed;
         StatusIndicator m_StatusHud;
+
+        // "Meta with UMI" build only (BuildAndroid -umi on): PC -> headset
+        // recorder messages, three-level controller dots, haptics. Null in the
+        // other builds, which therefore behave exactly as before.
+        readonly UmiRig m_Umi = UmiBuild.Enabled ? new UmiRig() : null;
+        int m_NextClientId;
         bool m_ControllerSamplingFailed;
         bool m_BodySamplingFailed;
         bool m_TrackingSamplingFailed;
@@ -231,7 +239,7 @@ namespace HandTrackingViz
         void Start()
         {
             if (showStatusHud && hmdCamera != null)
-                m_StatusHud = StatusIndicator.Attach(hmdCamera.transform);
+                m_StatusHud = StatusIndicator.Attach(hmdCamera.transform, withRecorderMark: m_Umi != null);
             if (showControlPanel && hmdCamera != null)
                 ControlPanel.Attach(hmdCamera, trackingOrigin, port);
             if (enableVoiceCommands && GetComponent<VoiceCommandListener>() == null)
@@ -414,16 +422,41 @@ namespace HandTrackingViz
                 }
             }
 
+            // UMI build: apply PC messages, derive the controllers' three-level
+            // tracking, fire haptics. Guarded like the samplers above.
+            if (m_Umi != null)
+            {
+                try
+                {
+                    m_Umi.Update(m_LeftController, m_RightController, m_TrackingSampler);
+                }
+                catch (Exception e)
+                {
+                    Debug.LogError($"[PoseFramePublisher] UMI update failed this frame: {e}");
+                }
+            }
+
             // The HUD mirrors exactly what is being published: a dot is green only
             // if the receiver sees that source as tracked (left/right count either
             // the hand or the controller), and RECEIVER is green while at least
-            // one TCP subscriber is connected.
+            // one TCP subscriber is connected. The UMI build shows the
+            // controllers' three-level tracking and the recorder state instead.
             if (m_StatusHud != null)
-                m_StatusHud.SetStates(
-                    hmd.tracked,
-                    m_LeftTracked || m_LeftController.tracked,
-                    m_RightTracked || m_RightController.tracked,
-                    ConnectedClientCount > 0);
+            {
+                if (m_Umi != null)
+                {
+                    m_StatusHud.SetLevels(hmd.tracked, m_Umi.LeftLevel, m_Umi.RightLevel, ConnectedClientCount > 0);
+                    m_StatusHud.SetRecorder(m_Umi.Recorder, m_Umi.Episode, m_Umi.Text);
+                }
+                else
+                {
+                    m_StatusHud.SetStates(
+                        hmd.tracked,
+                        m_LeftTracked || m_LeftController.tracked,
+                        m_RightTracked || m_RightController.tracked,
+                        ConnectedClientCount > 0);
+                }
+            }
 
             if (!m_Running)
                 return;
@@ -492,7 +525,68 @@ namespace HandTrackingViz
                 lock (m_ClientsLock) { m_Clients.Add(client); }
                 if (logConnections)
                     Debug.Log($"[PoseFramePublisher] client connected: {SafeRemote(client)}");
+
+                if (m_Umi != null)
+                {
+                    int id = Interlocked.Increment(ref m_NextClientId);
+                    var reader = new Thread(() => ReadLoop(client, id))
+                    {
+                        IsBackground = true,
+                        Name = "PoseFramePublisher.Read" + id
+                    };
+                    reader.Start();
+                }
             }
+        }
+
+        // UMI build only: reads '\n'-terminated lines from one client and hands
+        // them to UmiRig. Runs beside the send thread on the same socket (one
+        // reader + one writer is safe on a NetworkStream) and never writes. Ends
+        // when the peer closes, or when the send loop / OnDisable closes the
+        // client; either way UmiRig hears that this client is gone.
+        void ReadLoop(TcpClient client, int id)
+        {
+            var buffer = new byte[512];
+            var line = new byte[UmiRig.MaxLineBytes];
+            int length = 0;
+            bool overflow = false;
+            try
+            {
+                NetworkStream stream = client.GetStream();
+                while (m_Running)
+                {
+                    int n = stream.Read(buffer, 0, buffer.Length);
+                    if (n <= 0) break;   // peer closed
+                    for (int i = 0; i < n; i++)
+                    {
+                        byte b = buffer[i];
+                        if (b == (byte)'\n')
+                        {
+                            if (!overflow && length > 0)
+                                m_Umi.EnqueueLine(id, Encoding.UTF8.GetString(line, 0, length));
+                            length = 0;
+                            overflow = false;
+                        }
+                        else if (b == (byte)'\r')
+                        {
+                            // tolerate CRLF senders
+                        }
+                        else if (length < line.Length)
+                        {
+                            line[length++] = b;
+                        }
+                        else
+                        {
+                            overflow = true;   // drop the whole over-long line
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // closed or reset — same outcome as a clean close
+            }
+            m_Umi.EnqueueDisconnect(id);
         }
 
         void SendLoop()
@@ -600,6 +694,16 @@ namespace HandTrackingViz
             sb.Append(",\"system\":{");
             AppendSystem(sb);
             sb.Append('}');
+
+            // recorder (UMI build only): the PC recorder state as the headset
+            // last understood it, so the PC can confirm its message arrived.
+            if (m_Umi != null)
+            {
+                sb.Append(",\"recorder\":{\"state\":\"").Append(RecorderWireName(m_Umi.Recorder)).Append('"');
+                if (m_Umi.Episode >= 0)
+                    sb.Append(",\"episode\":").Append(m_Umi.Episode.ToString(Inv));
+                sb.Append(",\"received\":").Append(m_Umi.Received.ToString(Inv)).Append('}');
+            }
 
             sb.Append('}');
             sb.Append('\n');   // NDJSON line terminator
@@ -784,6 +888,16 @@ namespace HandTrackingViz
             if (!first) sb.Append(',');
             first = false;
             return sb.Append('"').Append(name).Append("\":");
+        }
+
+        static string RecorderWireName(RecorderState state)
+        {
+            switch (state)
+            {
+                case RecorderState.Recording: return "recording";
+                case RecorderState.Idle: return "idle";
+                default: return "unknown";
+            }
         }
 
         static string FidelityName(BodyTrackingFidelity fidelity)

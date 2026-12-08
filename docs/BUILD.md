@@ -30,15 +30,16 @@ features must be enabled.
         -buildTarget Android -executeMethod BuildAndroid.Build \
         -output Build/Meta_with_hands.apk
   ```
-- **Both APKs at once** (recommended):
+- **All APKs at once** (recommended):
   ```bash
   UNITY=~/Unity/Hub/Editor/6000.2.12f1/Editor/Unity ./Tools/build_all.sh
   # → Build/Meta_with_hands.apk        (com.dongridong.metahand,       "Meta with hands")
   # → Build/Meta_with_controllers.apk  (com.dongridong.metacontroller, "Meta with controller")
+  # → Build/Meta_with_UMI.apk          (com.dongridong.metaumi,        "Meta with UMI")
   ```
-  The two APKs have different package names, so they install **side by side**
-  on the headset, where they appear as **Meta with hands** and
-  **Meta with controller** (the `productName`; the APK file names stay
+  The APKs have different package names, so they install **side by side**
+  on the headset, where they appear as **Meta with hands**,
+  **Meta with controller** and **Meta with UMI** (the `productName`; the APK file names stay
   underscored). Product identity is injected via build arguments
   (`-productName` / `-applicationIdentifier`) and restored after the build,
   so `ProjectSettings.asset` never gets dirty.
@@ -54,6 +55,24 @@ features must be enabled.
   `body` are streamed the same way regardless of the variant (see
   [SCHEMA.md](../SCHEMA.md)); `-handVisualization` only affects what is drawn on
   the headset.
+
+### The UMI build (`-umi on`)
+
+`Meta with UMI` is for the hand-held data-collection rig: the operator wears the
+Quest in passthrough and holds a gripper with the **right controller** clamped to it,
+while a PC records the pose stream together with cameras. It is the controller
+build (`-handVisualization off`) plus `-umi on`, which defines `HTV_UMI` and turns
+on, **in this APK only**:
+
+| | |
+| --- | --- |
+| **Three-level controller dots** | The left / right status dots show the **controller** only: green = position and rotation tracked, yellow = rotation tracked but position only inferred (typically: out of the cameras' view), red = not tracked. Taken from `tracking` ([SCHEMA.md](../SCHEMA.md)); falls back to green / red while that is `"unknown"`. A tracked hand does not turn a dot green here |
+| **PC → headset messages** | The headset reads JSON lines from each connected client (format: [SCHEMA.md › PC → headset](../SCHEMA.md#pc--headset-umi-build-only)) and echoes what it understood in every frame as `recorder` |
+| **Recorder mark** | A small square after the receiver dot: red while the PC says it is recording, grey when it says it is idle, hidden until a recorder has said anything (and again once that client disconnects). While recording, the state line adds `REC #<episode> <text>` |
+| **Haptics** | Both controllers: one 150 ms pulse when recording starts, two 80 ms pulses when it stops (also when the recorder disconnects mid-recording). One controller: one 60 ms pulse when its level gets worse (green → yellow → red), at most once a second |
+
+Everything else, including every field the other two APKs publish, is the same; the
+hands and controller builds do not read from the socket at all.
 
 ## Installing on the device
 

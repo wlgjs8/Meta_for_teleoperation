@@ -18,12 +18,13 @@ Meta Quest (APK)  ──TCP :5555 (NDJSON)──▶  PC (subscriber / robot cont
 | Vosk files *(optional, for voice)* | Not in the repo — [how to get them](Assets/Scripts/HandTrackingViz/SETUP.md#8-voice-commands-vosk-offline). Without them only voice commands are off |
 
 ```bash
-# 1. Build both APKs
+# 1. Build the APKs (hands, controller, UMI rig)
 UNITY=~/Unity/Hub/Editor/6000.2.12f1/Editor/Unity ./Tools/build_all.sh
 
-# 2. Install (Developer Mode on, USB connected) — either or both
+# 2. Install (Developer Mode on, USB connected) — any of them
 adb install -r Build/Meta_with_hands.apk         # "Meta with hands"
 adb install -r Build/Meta_with_controllers.apk   # "Meta with controller"
+adb install -r Build/Meta_with_UMI.apk           # "Meta with UMI" (hand-held recording rig)
 
 # 3. Receive on the PC (same Wi-Fi)
 python Tools/subscriber.py --host <headset-ip> --port 5555

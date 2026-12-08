@@ -27,14 +27,15 @@ Unity로 열면 자동 복원된다. 첫 오픈 시 패키지 임포트가 끝�
         -buildTarget Android -executeMethod BuildAndroid.Build \
         -output Build/Meta_with_hands.apk
   ```
-- **두 APK 한 번에** (권장):
+- **전체 APK 한 번에** (권장):
   ```bash
   UNITY=~/Unity/Hub/Editor/6000.2.12f1/Editor/Unity ./Tools/build_all.sh
   # → Build/Meta_with_hands.apk        (com.dongridong.metahand,       "Meta with hands")
   # → Build/Meta_with_controllers.apk  (com.dongridong.metacontroller, "Meta with controller")
+  # → Build/Meta_with_UMI.apk          (com.dongridong.metaumi,        "Meta with UMI")
   ```
-  두 APK는 패키지명이 달라 헤드셋에 **나란히 설치**되고, 앱 이름은 각각
-  **Meta with hands** / **Meta with controller**로 표시된다(`productName` 기준.
+  APK들은 패키지명이 달라 헤드셋에 **나란히 설치**되고, 앱 이름은 각각
+  **Meta with hands** / **Meta with controller** / **Meta with UMI**로 표시된다(`productName` 기준.
   APK 파일명은 언더스코어 유지). 제품 정체성은 빌드 인자
   (`-productName` / `-applicationIdentifier`)로 주입되고 빌드 후 원복되므로
   `ProjectSettings.asset`은 더러워지지 않는다.
@@ -48,6 +49,23 @@ Unity로 열면 자동 복원된다. 첫 오픈 시 패키지 임포트가 끝�
   **발행되는 데이터는 두 APK가 동일하다.** `hands` / `controllers` / `body`는
   변형과 무관하게 같은 방식으로 스트리밍되며([SCHEMA_KOR.md](../SCHEMA_KOR.md)),
   `-handVisualization`은 헤드셋에 무엇을 그리는지에만 영향을 준다.
+
+### UMI 빌드 (`-umi on`)
+
+`Meta with UMI`는 핸드헬드 데이터 수집 리그용이다: 운용자가 패스스루로 Quest를 쓰고
+**오른쪽 컨트롤러**를 고정한 그리퍼를 들고, PC가 카메라와 함께 포즈 스트림을 녹화한다.
+컨트롤러 빌드(`-handVisualization off`)에 `-umi on`을 더한 것으로, `HTV_UMI`를
+정의해 **이 APK에서만** 다음을 켠다:
+
+| | |
+| --- | --- |
+| **3단계 컨트롤러 LED** | 왼쪽/오른쪽 상태 LED가 **컨트롤러만** 표시: 초록 = 위치·회전 추적, 노랑 = 회전은 추적되지만 위치는 추정(보통 카메라 시야 밖), 빨강 = 미추적. `tracking`([SCHEMA_KOR.md](../SCHEMA_KOR.md)) 기준이며, 그 값이 `"unknown"`이면 초록/빨강으로 대체. 여기서는 손이 추적돼도 LED가 초록이 되지 않는다 |
+| **PC → 헤드셋 메시지** | 접속한 각 클라이언트로부터 JSON 줄을 읽고(형식: [SCHEMA_KOR.md › PC → 헤드셋](../SCHEMA_KOR.md#pc--헤드셋-umi-빌드-전용)), 이해한 내용을 매 프레임 `recorder`로 되돌려 보낸다 |
+| **녹화 표시** | 수신 LED 뒤의 작은 사각형: PC가 녹화 중이라고 하면 빨강, 대기라고 하면 회색, 아직 아무 말이 없으면(또는 그 클라이언트가 끊기면) 숨김. 녹화 중에는 상태 줄에 `REC #<에피소드> <텍스트>`가 붙는다 |
+| **햅틱** | 양쪽 컨트롤러: 녹화 시작 시 150 ms 한 번, 정지 시 80 ms 두 번(녹화 중 레코더 연결이 끊겨도). 한쪽 컨트롤러: 그 컨트롤러 단계가 나빠지면(초록 → 노랑 → 빨강) 60 ms 한 번, 컨트롤러당 1초에 최대 한 번 |
+
+나머지(다른 두 APK가 발행하는 모든 필드 포함)는 같다. hands / controller 빌드는
+소켓에서 아무것도 읽지 않는다.
 
 ## 기기에 설치
 

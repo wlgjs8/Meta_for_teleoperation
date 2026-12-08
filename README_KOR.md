@@ -18,12 +18,13 @@ Meta Quest (APK)  ──TCP :5555 (NDJSON)──▶  PC (subscriber / 로봇 제
 | Vosk 파일 *(선택, 음성용)* | 레포에 없음 — [받는 방법](Assets/Scripts/HandTrackingViz/SETUP.md#8-voice-commands-vosk-offline). 없으면 음성 명령만 꺼진다 |
 
 ```bash
-# 1. 두 APK 빌드
+# 1. APK 빌드 (hands, controller, UMI 리그)
 UNITY=~/Unity/Hub/Editor/6000.2.12f1/Editor/Unity ./Tools/build_all.sh
 
-# 2. 설치 (개발자 모드, USB 연결) — 하나만 또는 둘 다
+# 2. 설치 (개발자 모드, USB 연결) — 필요한 것만
 adb install -r Build/Meta_with_hands.apk         # "Meta with hands"
 adb install -r Build/Meta_with_controllers.apk   # "Meta with controller"
+adb install -r Build/Meta_with_UMI.apk           # "Meta with UMI" (핸드헬드 녹화 리그)
 
 # 3. PC에서 수신 (같은 Wi-Fi)
 python Tools/subscriber.py --host <헤드셋IP> --port 5555

@@ -15,6 +15,7 @@ Wire format of the stream the headset sends.
 | Rate | **Every render frame** (Quest ≈ 72 Hz). Cap with `maxPublishHz > 0` (default 0 = uncapped) |
 | Semantics | **Latest-value broadcast** — a background send thread writes only the most recent frame to every connected client. A slow client never stalls the stream, and broken clients are dropped automatically |
 | Delivery guarantee | Frames where nothing is tracked are still published (marked `tracked: false`), never skipped |
+| PC → headset | Only in the **Meta with UMI** build: the headset also reads JSON lines from each client — see [PC → headset](#pc--headset-umi-build-only). The other builds never read |
 
 The publisher (`PoseFramePublisher`) is already wired into the scene as the
 `PosePublisher` object in `SampleScene`, so no manual setup is needed — a
@@ -429,6 +430,60 @@ receiver must not assume any other member is there.
 
 ---
 
+## `recorder` — recorder state as the headset understood it (UMI build only)
+
+Present in every frame of the **Meta with UMI** build only (absent from the other
+two, whose frames are unchanged). It echoes the last [PC → headset](#pc--headset-umi-build-only)
+message the headset accepted, so the recorder can confirm it arrived.
+
+```json
+"recorder": { "state": "recording", "episode": 12, "received": 7 }
+```
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `state` | `"unknown"` \| `"idle"` \| `"recording"` | `"unknown"` until a recorder message arrives, and again once the client that sent the last one disconnects |
+| `episode` | int | Episode number from that message; omitted when it gave none (or `state` is `"unknown"`) |
+| `received` | int | Valid recording messages accepted since launch (never reset) |
+
+---
+
+## PC → headset (UMI build only)
+
+In the **Meta with UMI** build the headset reads **newline-terminated UTF-8 JSON
+lines** from every connected client, on the same TCP connection it streams on
+(a reader thread per client; the send path is unchanged). One message type today:
+
+```json
+{"type": "recording", "recording": true, "episode": 12, "text": "pick cup"}
+```
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `type` | string | yes | `"recording"`. Lines of any other type are ignored, so new types can be added later |
+| `recording` | bool | yes | `true` = recording, `false` = idle. A `"recording"` line without it is ignored (it is never read as `false`) |
+| `episode` | int ≥ 0 | no | Episode number, shown on the headset and echoed in `recorder.episode` |
+| `text` | string | no | Short note shown on the headset while recording; first 24 characters, control characters removed. The HUD font covers Latin text only |
+
+- **It is a state, not an event.** Send it on every change; resending the same state
+  is harmless (no extra haptics). The state stays until the next message or until
+  the sending client disconnects (then `recorder.state` becomes `"unknown"`).
+- **Haptics** fire on a change of `recording`: one 150 ms pulse on both
+  controllers when it becomes `true`, two 80 ms pulses when it becomes `false`
+  (also when the sender disconnects while `true`).
+- Lines longer than 1024 bytes, malformed JSON and unknown types are dropped (logged
+  once on the headset). `\r\n` line ends are accepted.
+- Any client may send; the last valid message wins. A receive-only client needs no
+  change — it simply never writes.
+
+Example (Python, on the socket you already read frames from):
+
+```python
+sock.sendall(b'{"type":"recording","recording":true,"episode":12}\n')
+```
+
+---
+
 ## Parsing branches at a glance
 
 | Condition | Output | Note |
@@ -441,3 +496,5 @@ receiver must not assume any other member is there.
 | Body joint `valid:false` | `{"i": n, "valid": false}` | No `position`/`rotation` keys |
 | `tracking` velocity not valid | e.g. `{"position": "none", "rotation": "none"}` | No `linear_velocity` / `angular_velocity` keys |
 | `system` member unknown | e.g. `"system": {"wifi_lock": "off"}` | That member's key is absent |
+| Not the UMI build | no `"recorder"` key | Only Meta with UMI sends it |
+| `recorder` with no episode | `{"state": "idle", "received": 3}` | No `episode` key |

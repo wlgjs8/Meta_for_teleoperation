@@ -20,6 +20,16 @@ namespace HandTrackingViz
     // same values it serializes, so a green dot means the receiver is actually
     // getting that source as tracked — not merely that the headset thinks so.
     //
+    // In the "Meta with UMI" build (UmiRig) two things change, nothing else:
+    //   - LEFT / RIGHT show the CONTROLLER only, on three levels (SetLevels):
+    //     GREEN position and rotation tracked, YELLOW rotation tracked but
+    //     position only inferred, RED not tracked. The rig records the
+    //     controller pose, so a tracked hand must not turn the dot green.
+    //   - a fifth mark, a small square after RECEIVER (SetRecorder): RED while
+    //     the PC recorder says it is recording, GREY when it says it is idle,
+    //     hidden while no recorder has said anything. While recording the state
+    //     line also shows "REC", the episode number and the recorder's text.
+    //
     // The dots are tiny spheres parented to the HMD camera (head-locked), so
     // they need no billboarding and stay in the corner of the view.
     //
@@ -55,14 +65,29 @@ namespace HandTrackingViz
 
         private static readonly Color Green = new Color(0.1f, 0.9f, 0.2f);
         private static readonly Color Red = new Color(0.95f, 0.15f, 0.1f);
+        private static readonly Color Yellow = new Color(1f, 0.78f, 0.1f);
+        private static readonly Color RecordingColor = new Color(0.95f, 0.15f, 0.1f);
+        private static readonly Color IdleColor = new Color(0.55f, 0.57f, 0.6f);
 
         private static readonly string[] DotNames =
             { "Dot_HMD", "Dot_Left", "Dot_Right", "Dot_Receiver" };
 
         private readonly Renderer[] dots = new Renderer[DotCount];
-        private readonly bool[] states = new bool[DotCount];
+        private readonly int[] states = new int[DotCount];   // 0 red, 1 yellow, 2 green; -1 = not set yet
         private Material greenMat;
         private Material redMat;
+        private Material yellowMat;
+
+        // UMI build only: recorder mark (a cube, so it never reads as a dot) and
+        // the recorder part of the state line.
+        private bool withRecorderMark;
+        private Renderer recorderMark;
+        private Material recordingMat;
+        private Material idleMat;
+        private RecorderState recorderState = RecorderState.Unknown;
+        private int recorderEpisode = -1;
+        private string recorderText = "";
+        private string recorderNote = "";
 
         // State line: a small world-space canvas on the same plane as the dots.
         private const float MetersPerUnit = 0.0001f;    // 1 layout unit = 0.1 mm, as ControlPanel
@@ -74,11 +99,16 @@ namespace HandTrackingViz
         private RectTransform statePlate;
 
         // Creates the HUD as a head-locked child of the HMD camera.
-        public static StatusIndicator Attach(Transform hmdCamera)
+        // withRecorderMark adds the UMI build's recorder mark to the row.
+        public static StatusIndicator Attach(Transform hmdCamera, bool withRecorderMark = false)
         {
             var go = new GameObject("StatusHUD");
+            go.SetActive(false);   // so Awake sees withRecorderMark
             go.transform.SetParent(hmdCamera, false);
-            return go.AddComponent<StatusIndicator>();
+            var hud = go.AddComponent<StatusIndicator>();
+            hud.withRecorderMark = withRecorderMark;
+            go.SetActive(true);
+            return hud;
         }
 
         private void Awake()
@@ -88,9 +118,13 @@ namespace HandTrackingViz
             // between them instead of mutating per-dot materials.
             greenMat = MakeUnlit(Green);
             redMat = MakeUnlit(Red);
+            yellowMat = MakeUnlit(Yellow);
 
-            // Centre the row (including the RECEIVER gap) on RowCenter.x.
+            // Centre the row (including the RECEIVER gap, and the recorder mark
+            // with its own gap in the UMI build) on RowCenter.x.
             float rowWidth = (DotCount - 1) * Spacing + GroupGap;
+            if (withRecorderMark)
+                rowWidth += Spacing + GroupGap;
             float x0 = RowCenter.x - rowWidth * 0.5f;
             for (int i = 0; i < DotCount; i++)
             {
@@ -107,6 +141,24 @@ namespace HandTrackingViz
 
                 dots[i] = sphere.GetComponent<Renderer>();
                 dots[i].sharedMaterial = redMat;   // pessimistic until first update
+                states[i] = -1;
+            }
+
+            if (withRecorderMark)
+            {
+                recordingMat = MakeUnlit(RecordingColor);
+                idleMat = MakeUnlit(IdleColor);
+                var cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                cube.name = "Mark_Recorder";
+                cube.transform.SetParent(transform, false);
+                float x = x0 + DotCount * Spacing + 2f * GroupGap;
+                cube.transform.localPosition = new Vector3(x, RowCenter.y, Distance);
+                cube.transform.localScale = Vector3.one * DotDiameter * 0.85f;   // same visual weight as a dot
+                var col = cube.GetComponent<Collider>();
+                if (col != null) Destroy(col);
+                recorderMark = cube.GetComponent<Renderer>();
+                recorderMark.sharedMaterial = idleMat;
+                recorderMark.enabled = false;   // hidden until a recorder speaks
             }
 
             BuildStateLine();
@@ -154,6 +206,8 @@ namespace HandTrackingViz
                 string noteColor = VoiceCommandListener.IsArmed ? "#6CD4FF" : "#B4B8C0";
                 text += $"  <size=75%><color={noteColor}>{note}</color></size>";
             }
+            if (!string.IsNullOrEmpty(recorderNote))
+                text += "  <size=75%>" + recorderNote + "</size>";
             stateLabel.text = text;
             stateLabel.color = mode == OperatorMode.Box ? BoxColor : NormalColor;
 
@@ -173,17 +227,53 @@ namespace HandTrackingViz
         // been published, with the published tracked flags + client count.
         public void SetStates(bool hmd, bool left, bool right, bool receiver)
         {
-            Apply(0, hmd);
-            Apply(1, left);
-            Apply(2, right);
-            Apply(3, receiver);
+            Apply(0, hmd ? 2 : 0);
+            Apply(1, left ? 2 : 0);
+            Apply(2, right ? 2 : 0);
+            Apply(3, receiver ? 2 : 0);
         }
 
-        private void Apply(int i, bool ok)
+        // UMI build: the left / right dots show each controller's three-level
+        // tracking instead of "hand or controller tracked".
+        public void SetLevels(bool hmd, TrackLevel left, TrackLevel right, bool receiver)
         {
-            if (states[i] == ok || dots[i] == null) return;
-            states[i] = ok;
-            dots[i].sharedMaterial = ok ? greenMat : redMat;
+            Apply(0, hmd ? 2 : 0);
+            Apply(1, (int)left);
+            Apply(2, (int)right);
+            Apply(3, receiver ? 2 : 0);
+        }
+
+        // UMI build: the recorder mark and the recorder note on the state line.
+        // Cheap to call every frame; only a change touches the scene.
+        public void SetRecorder(RecorderState state, int episode, string text)
+        {
+            text = text ?? "";
+            if (state == recorderState && episode == recorderEpisode && text == recorderText) return;
+            recorderState = state;
+            recorderEpisode = episode;
+            recorderText = text;
+
+            string note = "";
+            if (state == RecorderState.Recording)
+            {
+                note = "<color=#FF5A4A>REC</color>";
+                if (episode >= 0) note += " #" + episode;
+                if (text.Length > 0) note += " <noparse>" + text + "</noparse>";
+            }
+            recorderNote = note;
+            if (recorderMark != null)
+            {
+                recorderMark.enabled = state != RecorderState.Unknown;
+                recorderMark.sharedMaterial = state == RecorderState.Recording ? recordingMat : idleMat;
+            }
+            RefreshStateLine();
+        }
+
+        private void Apply(int i, int level)
+        {
+            if (states[i] == level || dots[i] == null) return;
+            states[i] = level;
+            dots[i].sharedMaterial = level >= 2 ? greenMat : level == 1 ? yellowMat : redMat;
         }
     }
 }

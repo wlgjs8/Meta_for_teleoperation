@@ -78,8 +78,17 @@ Tracking loss:
   - A landmark, palm, controller or body-joint pose with "valid": false omits
     its position/rotation.
 
+PC -> headset ("Meta with UMI" build only): the recorder tells the headset its
+state with one JSON line on the same socket, e.g.
+  {"type": "recording", "recording": true, "episode": 12, "text": "pick cup"}
+and the headset echoes what it understood in every frame as "recorder":
+  {"state": "recording", "episode": 12, "received": 7}
+--demo-recording N toggles recording every N seconds (episode counting up) so
+the HUD mark, the haptics and the echo can be checked; see SCHEMA.md.
+
 Usage:
     python subscriber.py --host 192.168.0.42 --port 5555
+    python subscriber.py --host 192.168.0.42 --port 5555 --demo-recording 5   # UMI build
 """
 
 import argparse
@@ -104,6 +113,9 @@ def main() -> None:
                         help="Headset IP address, e.g. 192.168.0.42")
     parser.add_argument("--port", type=int, default=5555,
                         help="TCP port the headset publishes on (default 5555).")
+    parser.add_argument("--demo-recording", type=float, default=0.0, metavar="SECONDS",
+                        help="UMI build: toggle recording on/off every SECONDS (episode counts up) "
+                             "by sending PC -> headset recording messages. 0 = off (default).")
     parser.add_argument("--print-every", type=float, default=1.0,
                         help="Seconds between status prints.")
     args = parser.parse_args()
@@ -127,8 +139,12 @@ def run_once(args) -> None:
         received = 0
         last_mode_seq: Optional[int] = None
         last_log = time.monotonic()
+        last_recorder: Optional[dict] = None
+        demo = RecordingDemo(args.demo_recording) if args.demo_recording > 0 else None
 
         while True:
+            if demo is not None:
+                demo.tick(sock)
             chunk = sock.recv(65536)
             if not chunk:
                 raise ConnectionError("server closed the connection")
@@ -160,12 +176,41 @@ def run_once(args) -> None:
                         print(f"[subscriber] MODE -> {mode.get('state')} (seq {seq})")
                     last_mode_seq = seq
 
+                # UMI build: the headset's echo of the recorder state.
+                recorder = latest.get("recorder")
+                if recorder is not None and recorder != last_recorder:
+                    print(f"[subscriber] RECORDER (headset echo) -> {json.dumps(recorder)}")
+                    last_recorder = recorder
+
             now = time.monotonic()
             if latest is not None and now - last_log >= args.print_every:
                 rate = received / (now - last_log)
                 received = 0
                 last_log = now
                 print(format_packet(latest, rate))
+
+
+class RecordingDemo:
+    """Sends {"type":"recording",...} every `period` seconds, alternating on/off."""
+
+    def __init__(self, period: float) -> None:
+        self.period = period
+        self.next_at = time.monotonic() + 1.0
+        self.recording = False
+        self.episode = 0
+
+    def tick(self, sock: socket.socket) -> None:
+        now = time.monotonic()
+        if now < self.next_at:
+            return
+        self.next_at = now + self.period
+        self.recording = not self.recording
+        if self.recording:
+            self.episode += 1
+        msg = {"type": "recording", "recording": self.recording, "episode": self.episode,
+               "text": "demo"}
+        sock.sendall((json.dumps(msg) + "\n").encode("utf-8"))
+        print(f"[subscriber] SENT {json.dumps(msg)}")
 
 
 def format_packet(pkt: dict, rate: float) -> str:

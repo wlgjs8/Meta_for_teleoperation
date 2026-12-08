@@ -15,6 +15,7 @@
 | 주기 | **매 렌더 프레임** (Quest ≈ 72 Hz). `maxPublishHz > 0`로 상한 설정 가능 (기본 0 = 무제한) |
 | 시맨틱 | **최신값 브로드캐스트** — 백그라운드 송신 스레드가 접속한 모든 클라이언트에 가장 최근 프레임만 전송. 느린 클라이언트가 있어도 스트림이 밀리지 않고, 끊긴 클라이언트는 자동 제거 |
 | 발행 보장 | 모두 미추적인 프레임도 건너뛰지 않고 발행 (`tracked: false`로 표시) |
+| PC → 헤드셋 | **Meta with UMI** 빌드에서만: 헤드셋이 각 클라이언트로부터 JSON 줄도 읽는다 — [PC → 헤드셋](#pc--헤드셋-umi-빌드-전용) 참고. 다른 빌드는 읽지 않는다 |
 
 퍼블리셔(`PoseFramePublisher`)는 `SampleScene`의 `PosePublisher` 오브젝트로 씬에
 이미 배선돼 있어 수동 작업이 필요 없고, 갓 빌드한 APK가 바로 송신을 시작한다.
@@ -400,6 +401,59 @@ Palm 관절은 랜드마크에서 제외 — palm은 별도 필드로 제공.)
 
 ---
 
+## `recorder` — 헤드셋이 이해한 레코더 상태 (UMI 빌드 전용)
+
+**Meta with UMI** 빌드의 모든 프레임에만 들어간다(다른 두 빌드의 프레임은 그대로).
+헤드셋이 마지막으로 받아들인 [PC → 헤드셋](#pc--헤드셋-umi-빌드-전용) 메시지를
+되돌려 보내므로, 레코더가 메시지 도착을 확인할 수 있다.
+
+```json
+"recorder": { "state": "recording", "episode": 12, "received": 7 }
+```
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `state` | `"unknown"` \| `"idle"` \| `"recording"` | 레코더 메시지가 오기 전, 그리고 마지막 메시지를 보낸 클라이언트가 끊긴 뒤에는 `"unknown"` |
+| `episode` | int | 그 메시지의 에피소드 번호. 없었으면(또는 `state`가 `"unknown"`이면) 빠짐 |
+| `received` | int | 앱 시작 후 받아들인 유효한 recording 메시지 수 (초기화 안 됨) |
+
+---
+
+## PC → 헤드셋 (UMI 빌드 전용)
+
+**Meta with UMI** 빌드에서 헤드셋은 접속한 모든 클라이언트로부터 **줄바꿈으로 끝나는
+UTF-8 JSON 줄**을 읽는다. 스트림을 보내는 그 TCP 연결 그대로이며(클라이언트마다 읽기
+스레드 하나, 송신 경로는 그대로), 지금은 메시지 한 종류:
+
+```json
+{"type": "recording", "recording": true, "episode": 12, "text": "pick cup"}
+```
+
+| 필드 | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `type` | string | 예 | `"recording"`. 다른 type의 줄은 무시하므로 나중에 type을 추가할 수 있다 |
+| `recording` | bool | 예 | `true` = 녹화 중, `false` = 대기. 이 키가 없는 `"recording"` 줄은 무시한다(`false`로 읽지 않음) |
+| `episode` | int ≥ 0 | 아니오 | 에피소드 번호. 헤드셋에 표시되고 `recorder.episode`로 되돌아온다 |
+| `text` | string | 아니오 | 녹화 중 헤드셋에 보일 짧은 메모. 앞 24자만, 제어 문자 제거. HUD 폰트는 라틴 문자만 지원 |
+
+- **이벤트가 아니라 상태다.** 바뀔 때마다 보내면 되고, 같은 상태를 다시 보내도
+  무해하다(햅틱 추가 없음). 상태는 다음 메시지가 오거나 보낸 클라이언트가 끊길 때까지
+  유지된다(끊기면 `recorder.state`가 `"unknown"`).
+- **햅틱**은 `recording`이 바뀔 때: `true`가 되면 양쪽 컨트롤러에 150 ms 한 번,
+  `false`가 되면 80 ms 두 번(`true`인 채로 보낸 클라이언트가 끊겨도).
+- 1024바이트보다 긴 줄, 깨진 JSON, 모르는 type은 버린다(헤드셋 로그에 한 번 기록).
+  `\r\n` 줄끝도 받는다.
+- 어느 클라이언트든 보낼 수 있고 마지막 유효 메시지가 이긴다. 받기만 하는 클라이언트는
+  바꿀 것이 없다 — 쓰지 않으면 그만이다.
+
+예 (Python, 프레임을 읽는 그 소켓에서):
+
+```python
+sock.sendall(b'{"type":"recording","recording":true,"episode":12}\n')
+```
+
+---
+
 ## 파싱 분기 요약
 
 | 조건 | 출력 | 주의 |
@@ -412,3 +466,5 @@ Palm 관절은 랜드마크에서 제외 — palm은 별도 필드로 제공.)
 | body 관절 `valid:false` | `{"i": n, "valid": false}` | `position`/`rotation` 키 없음 |
 | `tracking` 속도 무효 | 예: `{"position": "none", "rotation": "none"}` | `linear_velocity` / `angular_velocity` 키 없음 |
 | `system` 멤버 모름 | 예: `"system": {"wifi_lock": "off"}` | 그 멤버 키 없음 |
+| UMI 빌드가 아님 | `"recorder"` 키 없음 | Meta with UMI만 보낸다 |
+| `recorder`에 에피소드 없음 | `{"state": "idle", "received": 3}` | `episode` 키 없음 |
