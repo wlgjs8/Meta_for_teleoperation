@@ -29,6 +29,8 @@ granted at install, without a dialog.
 | `publishBody` | Off → `body` stays as `tracked: false` (shape unchanged) |
 | `publishTrackingState` | Off → every device in `tracking` is `"unknown"` and `system` loses `refresh_hz` / `frame_hz` (shape unchanged) |
 | `holdWifiLowLatencyLock` | Off → no Wi-Fi lock is taken; `system.wifi_lock` stays `"off"` |
+| `requestRefreshRateHz` | Display refresh rate requested at start / resume (default `72`; `0` = runtime default). See `system` |
+| `setPerformanceHints`, `performanceHint` | CPU + GPU performance-level hint (default on, `SustainedHigh`). See `system` |
 | `enableVoiceCommands` | Off → no voice recognition, `mode` stays `normal` |
 | `showControlPanel` | Off → no gear panel on the headset |
 
@@ -110,7 +112,12 @@ granted at install, without a dialog.
                "linear_velocity": [0.2, 0.05, 0], "angular_velocity": [0.1, 0, 0] },
     "right": { "position": "none", "rotation": "none" }
   },
-  "system": { "refresh_hz": 72, "frame_hz": 72, "wifi_lock": "low_latency" }
+  "system": { "refresh_hz": 72, "frame_hz": 72, "wifi_lock": "low_latency",
+              "thermal_status": 1, "thermal_headroom": 0.62,
+              "battery": 0.83, "battery_status": "discharging",
+              "app_cpu_ms": 4.1, "app_gpu_ms": 2.6, "cpu_util": 41, "gpu_util": 37,
+              "compositor_dropped_frames": 0,
+              "perf": { "cpu": "normal", "gpu": "warning" } }
 }
 ```
 
@@ -387,6 +394,14 @@ receiver must not assume any other member is there.
 | `refresh_hz` | float | Display refresh rate, as Unity's XR display subsystem reports it |
 | `frame_hz` | float | `1 / XrFrameState.predictedDisplayPeriod` of this frame — the rate the runtime is pacing the app's frames at. OpenXR allows it to differ from the panel's refresh. Needs the Tracking State feature |
 | `wifi_lock` | string | Android Wi-Fi lock the app holds: `"low_latency"` (`WIFI_MODE_FULL_LOW_LATENCY`, Android 10+), `"high_perf"` (older Android), `"off"` (not held: paused, disabled, or not Android) or `"failed"` (could not be taken). Always present |
+| `thermal_status` | int | Android `PowerManager.getCurrentThermalStatus()`: `0` none, `1` light, `2` moderate, `3` severe, `4` critical, `5` emergency, `6` shutdown — the number `dumpsys thermalservice` shows. Polled every 2 s |
+| `thermal_headroom` | float | Android `PowerManager.getThermalHeadroom(0)`: share of the thermal envelope in use, `1.0` = the *severe* throttling threshold. Omitted where the device does not support it. Polled every 2 s |
+| `battery` | float 0..1 | Headset battery level (Unity `SystemInfo.batteryLevel`). Polled every 2 s |
+| `battery_status` | string | `"charging"` \| `"discharging"` \| `"not_charging"` \| `"full"` |
+| `app_cpu_ms`, `app_gpu_ms` | float | The app's CPU / GPU frame time (ms) as Meta's runtime measures it (`XR_META_performance_metrics`, read through Unity's XR stats `perfmetrics.appcputime` / `appgputime`). Omitted when the runtime does not provide them |
+| `cpu_util`, `gpu_util` | float | Device CPU (average over cores) / GPU utilisation in % (`perfmetrics.cpuutilavg` / `gpuutil`). Omitted when not provided |
+| `compositor_dropped_frames` | float | The compositor's dropped-frame counter (`appstats.compositordroppedframes`, from `/perfmetrics_meta/compositor/dropped_frame_count`). Whether it is a running total or a per-interval count is not documented where we could read it — compare consecutive values before relying on it |
+| `perf` | object | `{"cpu", "gpu"}`, each `"normal"` \| `"warning"` \| `"impaired"`: the runtime's own performance notifications (`XR_EXT_performance_settings`), worst of its compositing / rendering / thermal sub-domains; `"normal"` until the first notification. Present only when the runtime enabled the extension |
 
 - **Wi-Fi lock.** Without it Quest 3 delivered the lines in bursts: 40–80 ms gaps
   from Wi-Fi power save, and every 20 s a run of 130–150 ms gaps from the OS's
@@ -397,6 +412,16 @@ receiver must not assume any other member is there.
   whether the 20 s gaps disappear is to be measured. `"low_latency"` means the
   lock is held, not that Android is applying it at that moment. Over USB
   (`adb forward`) it is irrelevant.
+- **Frame rate.** At start (and after a resume) the app asks for a **72 Hz**
+  display refresh rate (`Meta Quest: Display Utilities`, `XR_FB_display_refresh_rate`;
+  only if the runtime lists 72 as supported) and sends a **SustainedHigh** CPU and
+  GPU performance-level hint (`XR Performance Settings`, `XR_EXT_performance_settings`).
+  Both are requests. What the app **cannot** do: stop Horizon OS from throttling
+  clocks or lowering the rate when the headset is hot, set clocks itself, read
+  sensor temperatures, or make the runtime pace it faster when it misses frames.
+  So `thermal_status`, `thermal_headroom`, `perf` and the frame statistics
+  (`app_cpu_ms`, `app_gpu_ms`, `cpu_util`, `gpu_util`, `compositor_dropped_frames`)
+  are there to show *why* a recording's rate dropped, not to prevent it.
 - The app's actual frame rate is in the stream already: each line is one app frame,
   so `1 / Δtimestamp` between consecutive lines is the rate the app really ran at.
   Below `frame_hz` ⇒ the app is missing frames; `frame_hz` itself dropping ⇒ the

@@ -39,6 +39,8 @@ namespace HandTrackingViz.EditorTools
             "UnityEngine.XR.OpenXR.Features.CompositionLayers.OpenXRCompositionLayersFeature", // Composition Layers Support (required because the com.unity.xr.compositionlayers package is present)
             "HandTrackingViz.BodyTrackingFeature",                              // Meta Inside-Out Body Tracking (this project's own feature; publishes the upper-body skeleton)
             "HandTrackingViz.TrackingStateFeature",                             // Tracking State (this project's own feature; publishes "tracking" and system.frame_hz)
+            "UnityEngine.XR.OpenXR.Features.Meta.DisplayUtilitiesFeature",      // Meta Quest: Display Utilities (requests the 72 Hz display refresh rate)
+            "UnityEngine.XR.OpenXR.Features.Extensions.PerformanceSettings.XrPerformanceSettingsFeature", // XR Performance Settings (CPU/GPU hints + system.perf)
             // Interaction profiles — keep OpenXR project validation happy / allow controller fallback.
             "UnityEngine.XR.OpenXR.Features.Interactions.HandCommonPosesInteraction",
             "UnityEngine.XR.OpenXR.Features.Interactions.OculusTouchControllerProfile",

@@ -7,6 +7,7 @@ using System.Text;
 using System.Threading;
 using UnityEngine;
 using UnityEngine.XR;
+using UnityEngine.XR.OpenXR.Features.Extensions.PerformanceSettings;
 
 namespace HandTrackingViz
 {
@@ -124,6 +125,20 @@ namespace HandTrackingViz
                  "stream into bursts. Released on pause / quit. Reported as system.wifi_lock.")]
         public bool holdWifiLowLatencyLock = true;
 
+        [Header("Frame rate / performance")]
+        [Tooltip("Display refresh rate (Hz) requested from the runtime at start and after a resume, " +
+                 "through the \"Meta Quest: Display Utilities\" OpenXR feature. Only a rate the runtime " +
+                 "lists as supported is requested. 0 = leave the runtime default.")]
+        public float requestRefreshRateHz = 72f;
+
+        [Tooltip("Send a CPU and GPU performance-level hint (XR_EXT_performance_settings, \"XR " +
+                 "Performance Settings\" feature). A hint only: the runtime decides the clocks.")]
+        public bool setPerformanceHints = true;
+
+        [Tooltip("The hint sent for both CPU and GPU. SustainedHigh = performance within sustainable " +
+                 "thermal ranges; Boost is meant for bursts under 30 s.")]
+        public PerformanceLevelHint performanceHint = PerformanceLevelHint.SustainedHigh;
+
         [Header("Status HUD")]
         [Tooltip("Show four head-locked dots in the top-centre of the view: HMD, left, " +
                  "right (hand or controller) and receiver connection. Green = tracked / " +
@@ -164,6 +179,9 @@ namespace HandTrackingViz
         readonly BodyLandmarkFrame m_Body = new BodyLandmarkFrame();
         readonly TrackingStateSampler m_TrackingSampler = new TrackingStateSampler();
         readonly WifiLowLatencyLock m_WifiLock = new WifiLowLatencyLock();
+        readonly HeadsetVitals m_Vitals = new HeadsetVitals();
+        FramePacing m_FramePacing;
+        bool m_SystemSamplingFailed;
         StatusIndicator m_StatusHud;
         bool m_ControllerSamplingFailed;
         bool m_BodySamplingFailed;
@@ -205,6 +223,7 @@ namespace HandTrackingViz
         {
             m_Left = new HandLandmarkFrame(HandSide.Left);
             m_Right = new HandLandmarkFrame(HandSide.Right);
+            m_FramePacing = new FramePacing(requestRefreshRateHz, setPerformanceHints, performanceHint);
             if (hmdCamera == null)
                 hmdCamera = Camera.main;
         }
@@ -244,6 +263,7 @@ namespace HandTrackingViz
 
             if (holdWifiLowLatencyLock)
                 m_WifiLock.Acquire();
+            m_FramePacing?.Enable();
         }
 
         // The Wi-Fi lock is held only while the app is in the foreground:
@@ -254,9 +274,15 @@ namespace HandTrackingViz
         void OnApplicationPause(bool paused)
         {
             if (paused)
+            {
                 m_WifiLock.Release();
-            else if (holdWifiLowLatencyLock && isActiveAndEnabled)
-                m_WifiLock.Acquire();
+            }
+            else if (isActiveAndEnabled)
+            {
+                if (holdWifiLowLatencyLock)
+                    m_WifiLock.Acquire();
+                m_FramePacing?.Reapply();
+            }
         }
 
         void OnApplicationQuit()
@@ -267,6 +293,7 @@ namespace HandTrackingViz
         void OnDisable()
         {
             m_WifiLock.Release();
+            m_FramePacing?.Disable();
 
             m_Running = false;
             m_PayloadReady.Set();                     // wake the send thread so it can exit
@@ -366,6 +393,24 @@ namespace HandTrackingViz
                     m_TrackingSamplingFailed = true;   // log once, then stop trying
                     Debug.LogError($"[PoseFramePublisher] tracking-state sampling failed, publishing it as " +
                                    $"unknown from here on. Poses are unaffected. {e}");
+                }
+            }
+
+            // Refresh-rate request, performance hints, thermal / battery polling.
+            // Each part catches its own platform failures; this guard is for
+            // anything else, so it can never cost the poses.
+            if (!m_SystemSamplingFailed)
+            {
+                try
+                {
+                    m_FramePacing.Update();
+                    m_Vitals.Update();
+                }
+                catch (Exception e)
+                {
+                    m_SystemSamplingFailed = true;
+                    Debug.LogError($"[PoseFramePublisher] frame-pacing / vitals update failed; refresh-rate " +
+                                   $"request, hints and thermal / battery reporting stop here. {e}");
                 }
             }
 
@@ -703,6 +748,35 @@ namespace HandTrackingViz
             if (m_TrackingSampler.FrameHz > 0f)
                 AppendMember(sb, ref first, "frame_hz").Append(m_TrackingSampler.FrameHz.ToString("0.##", Inv));
             AppendMember(sb, ref first, "wifi_lock").Append('"').Append(m_WifiLock.WireName).Append('"');
+            if (m_Vitals.ThermalStatus >= 0)
+                AppendMember(sb, ref first, "thermal_status").Append(m_Vitals.ThermalStatus.ToString(Inv));
+            if (!float.IsNaN(m_Vitals.ThermalHeadroom) && !float.IsInfinity(m_Vitals.ThermalHeadroom))
+                AppendMember(sb, ref first, "thermal_headroom").Append(m_Vitals.ThermalHeadroom.ToString("0.###", Inv));
+            if (m_Vitals.BatteryLevel >= 0f)
+                AppendMember(sb, ref first, "battery").Append(m_Vitals.BatteryLevel.ToString("0.##", Inv));
+            if (m_Vitals.BatteryStatus != BatteryStatus.Unknown)
+                AppendMember(sb, ref first, "battery_status").Append('"')
+                    .Append(HeadsetVitals.BatteryStatusWireName(m_Vitals.BatteryStatus)).Append('"');
+            if (m_FramePacing != null)
+            {
+                AppendStat(sb, ref first, "app_cpu_ms", m_FramePacing.AppCpuMs);
+                AppendStat(sb, ref first, "app_gpu_ms", m_FramePacing.AppGpuMs);
+                AppendStat(sb, ref first, "cpu_util", m_FramePacing.CpuUtilization);
+                AppendStat(sb, ref first, "gpu_util", m_FramePacing.GpuUtilization);
+                AppendStat(sb, ref first, "compositor_dropped_frames", m_FramePacing.CompositorDroppedFrames);
+            }
+            if (m_FramePacing != null && m_FramePacing.PerformanceNotificationsAvailable)
+                AppendMember(sb, ref first, "perf")
+                    .Append("{\"cpu\":\"").Append(m_FramePacing.LevelWireName(PerformanceDomain.Cpu))
+                    .Append("\",\"gpu\":\"").Append(m_FramePacing.LevelWireName(PerformanceDomain.Gpu))
+                    .Append("\"}");
+        }
+
+        // A float member that is omitted while unknown (NaN).
+        static void AppendStat(StringBuilder sb, ref bool first, string name, float value)
+        {
+            if (float.IsNaN(value) || float.IsInfinity(value)) return;
+            AppendMember(sb, ref first, name).Append(value.ToString("0.##", Inv));
         }
 
         static StringBuilder AppendMember(StringBuilder sb, ref bool first, string name)

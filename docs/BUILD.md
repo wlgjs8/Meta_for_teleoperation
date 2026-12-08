@@ -16,7 +16,8 @@ project in Unity after cloning. After the first package import, check once:
 **Project Settings ▸ XR Plug-in Management ▸ Android** — the `OpenXR` loader
 plus the `Hand Tracking Subsystem` + `Meta Quest Support` +
 `AR Session`/`AR Camera` (Meta) +
-`Meta Inside-Out Body Tracking (publisher)` + `Tracking State (publisher)`
+`Meta Inside-Out Body Tracking (publisher)` + `Tracking State (publisher)` +
+`Meta Quest: Display Utilities` + `XR Performance Settings`
 features must be enabled.
 (`Tools ▸ Hand Tracking Viz ▸ 3. Full Setup` enables all of them idempotently.)
 

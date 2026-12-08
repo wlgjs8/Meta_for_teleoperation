@@ -379,7 +379,24 @@ def mock_tracking(t: float) -> dict:
 
 def mock_system(t: float) -> dict:
     """Headset-wide state, as the real publisher sends it (each member optional)."""
-    return {"refresh_hz": 72, "frame_hz": 72, "wifi_lock": "low_latency"}
+    # Warms up slowly over ~10 minutes, as the real headset did, so a receiver
+    # can be checked against a rising thermal status and a perf warning.
+    heat = min(1.2, t / 600.0)
+    return {
+        "refresh_hz": 72,
+        "frame_hz": 72,
+        "wifi_lock": "low_latency",
+        "thermal_status": 0 if heat < 0.5 else 1 if heat < 0.8 else 2 if heat < 1.0 else 3,
+        "thermal_headroom": round(heat, 3),
+        "battery": round(max(0.0, 0.9 - t / 7200.0), 2),
+        "battery_status": "discharging",
+        "app_cpu_ms": round(4.0 + 2.0 * heat, 2),
+        "app_gpu_ms": round(2.5 + 1.5 * heat, 2),
+        "cpu_util": round(35 + 30 * heat),
+        "gpu_util": round(30 + 25 * heat),
+        "compositor_dropped_frames": 0,
+        "perf": {"cpu": "normal", "gpu": "warning" if heat >= 0.8 else "normal"},
+    }
 
 
 # --------------------------------------------------------------------------

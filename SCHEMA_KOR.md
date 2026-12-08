@@ -27,6 +27,8 @@
 | `publishBody` | 끄면 `body`가 `tracked: false`로 남음 (형태 불변) |
 | `publishTrackingState` | 끄면 `tracking`의 모든 장치가 `"unknown"`, `system`에서 `refresh_hz` / `frame_hz`가 빠짐 (형태 불변) |
 | `holdWifiLowLatencyLock` | 끄면 Wi-Fi 락을 잡지 않음, `system.wifi_lock`은 `"off"` |
+| `requestRefreshRateHz` | 시작·복귀 시 요청할 디스플레이 주사율 (기본 `72`, `0` = 런타임 기본값). `system` 참고 |
+| `setPerformanceHints`, `performanceHint` | CPU + GPU 성능 레벨 힌트 (기본 켬, `SustainedHigh`). `system` 참고 |
 | `enableVoiceCommands` | 끄면 음성 인식 없음, `mode`는 `normal` 유지 |
 | `showControlPanel` | 끄면 헤드셋 톱니바퀴 패널 없음 |
 
@@ -105,7 +107,12 @@
                "linear_velocity": [0.2, 0.05, 0], "angular_velocity": [0.1, 0, 0] },
     "right": { "position": "none", "rotation": "none" }
   },
-  "system": { "refresh_hz": 72, "frame_hz": 72, "wifi_lock": "low_latency" }
+  "system": { "refresh_hz": 72, "frame_hz": 72, "wifi_lock": "low_latency",
+              "thermal_status": 1, "thermal_headroom": 0.62,
+              "battery": 0.83, "battery_status": "discharging",
+              "app_cpu_ms": 4.1, "app_gpu_ms": 2.6, "cpu_util": 41, "gpu_util": 37,
+              "compositor_dropped_frames": 0,
+              "perf": { "cpu": "normal", "gpu": "warning" } }
 }
 ```
 
@@ -362,6 +369,14 @@ Palm 관절은 랜드마크에서 제외 — palm은 별도 필드로 제공.)
 | `refresh_hz` | float | 디스플레이 주사율 (Unity XR 디스플레이 서브시스템 보고값) |
 | `frame_hz` | float | 이 프레임의 `1 / XrFrameState.predictedDisplayPeriod` — 런타임이 앱 프레임을 내주는 주기. OpenXR상 패널 주사율과 다를 수 있다. Tracking State 기능 필요 |
 | `wifi_lock` | string | 앱이 잡고 있는 Android Wi-Fi 락: `"low_latency"` (`WIFI_MODE_FULL_LOW_LATENCY`, Android 10+), `"high_perf"` (구버전 Android), `"off"` (안 잡음: 일시정지·비활성·Android 아님), `"failed"` (잡지 못함). 항상 들어감 |
+| `thermal_status` | int | Android `PowerManager.getCurrentThermalStatus()`: `0` 없음, `1` light, `2` moderate, `3` severe, `4` critical, `5` emergency, `6` shutdown — `dumpsys thermalservice`가 보여주는 그 숫자. 2초마다 갱신 |
+| `thermal_headroom` | float | Android `PowerManager.getThermalHeadroom(0)`: 열 여유 중 사용 중인 비율, `1.0` = *severe* 스로틀링 임계. 장치가 지원하지 않으면 빠짐. 2초마다 갱신 |
+| `battery` | float 0..1 | 헤드셋 배터리 잔량 (Unity `SystemInfo.batteryLevel`). 2초마다 갱신 |
+| `battery_status` | string | `"charging"` \| `"discharging"` \| `"not_charging"` \| `"full"` |
+| `app_cpu_ms`, `app_gpu_ms` | float | Meta 런타임이 잰 앱의 CPU / GPU 프레임 시간(ms) (`XR_META_performance_metrics`, Unity XR 통계 `perfmetrics.appcputime` / `appgputime`). 런타임이 주지 않으면 빠짐 |
+| `cpu_util`, `gpu_util` | float | 기기 CPU(코어 평균) / GPU 사용률 % (`perfmetrics.cpuutilavg` / `gpuutil`). 없으면 빠짐 |
+| `compositor_dropped_frames` | float | 컴포지터 드롭 프레임 카운터 (`appstats.compositordroppedframes`, `/perfmetrics_meta/compositor/dropped_frame_count`). 누적값인지 구간값인지는 확인한 문서에 없음 — 쓰기 전에 연속 값을 비교해 볼 것 |
+| `perf` | object | `{"cpu", "gpu"}`, 각각 `"normal"` \| `"warning"` \| `"impaired"`: 런타임 자체 성능 알림(`XR_EXT_performance_settings`), compositing / rendering / thermal 하위 도메인 중 가장 나쁜 값. 첫 알림 전에는 `"normal"`. 런타임이 확장을 켰을 때만 들어감 |
 
 - **Wi-Fi 락.** 락이 없을 때 Quest 3에서 줄이 몰려서 왔다: Wi-Fi 절전으로 인한
   40–80 ms 공백, 그리고 20초마다 OS 주기 스캔으로 인한 130–150 ms 공백 묶음. 앱은
@@ -370,6 +385,15 @@ Palm 관절은 랜드마크에서 제외 — palm은 별도 필드로 제공.)
   희생해 지연을 줄이며 스캔 빈도를 줄일 *수도* 있다 — 20초 공백이 사라지는지는
   측정해 봐야 한다. `"low_latency"`는 락을 잡고 있다는 뜻이지 그 순간 Android가
   적용 중이라는 뜻은 아니다. USB(`adb forward`)에서는 상관없다.
+- **프레임레이트.** 앱은 시작할 때(그리고 복귀할 때) **72 Hz** 디스플레이 주사율을
+  요청하고(`Meta Quest: Display Utilities`, `XR_FB_display_refresh_rate`; 런타임이 72를
+  지원 목록에 올릴 때만), CPU·GPU 성능 레벨 힌트 **SustainedHigh**를 보낸다
+  (`XR Performance Settings`, `XR_EXT_performance_settings`). 둘 다 요청일 뿐이다.
+  앱이 **할 수 없는 것**: 헤드셋이 뜨거울 때 Horizon OS가 클럭을 낮추거나 프레임레이트를
+  떨어뜨리는 것을 막기, 클럭 직접 설정, 센서 온도 읽기, 프레임을 놓칠 때 런타임이 더
+  빨리 페이싱하게 만들기. 그래서 `thermal_status`, `thermal_headroom`, `perf`와 프레임 통계
+  (`app_cpu_ms`, `app_gpu_ms`, `cpu_util`, `gpu_util`, `compositor_dropped_frames`)는
+  녹화의 프레임레이트가 *왜* 떨어졌는지 보이기 위한 것이지 막기 위한 것이 아니다.
 - 앱의 실제 프레임레이트는 이미 스트림에 있다: 한 줄 = 앱 한 프레임이므로 연속한
   줄의 `1 / Δtimestamp`가 앱이 실제로 돈 속도. 이것이 `frame_hz`보다 낮으면 앱이
   프레임을 놓치는 것이고, `frame_hz` 자체가 떨어지면 런타임이 페이싱을 바꾼 것.

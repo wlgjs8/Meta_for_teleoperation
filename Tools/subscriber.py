@@ -36,7 +36,9 @@ One line carries the whole device state:
                              "linear_velocity": [x,y,z], "angular_velocity": [x,y,z] },
                   "left":  { "position": "inferred", "rotation": "tracked", ... },
                   "right": { "position": "none", "rotation": "none" } },
-    "system": { "refresh_hz": 72, "frame_hz": 72, "wifi_lock": "low_latency" }
+    "system": { "refresh_hz": 72, "frame_hz": 72, "wifi_lock": "low_latency",
+                "thermal_status": 1, "thermal_headroom": 0.62, "battery": 0.83,
+                "battery_status": "discharging", "perf": { "cpu": "normal", "gpu": "normal" } }
   }
 
 Hands vs controllers vs body: all three are INDEPENDENT, not a mode switch. Any
@@ -57,8 +59,9 @@ controller's grip pose are tracked this frame: position and rotation each
 "tracked" (observed), "inferred" (estimated, e.g. controller out of camera view),
 "none" or "unknown" (the app could not ask), plus velocities when valid. It is
 finer than, and independent of, the "tracked" flags. "system" carries the display
-refresh rate, the rate the runtime paces the app at and whether the app holds
-its low-latency Wi-Fi lock (each member optional).
+refresh rate, the rate the runtime paces the app at, whether the app holds its
+low-latency Wi-Fi lock, Android's thermal status / headroom, the battery and the
+runtime's performance notifications (each member optional).
 
 Frame: every pose/landmark is in the "robot_world" frame — RIGHT-HANDED,
 +X forward, +Y left, +Z up (FLU, ROS REP-103 style), meters. The publisher
@@ -209,7 +212,12 @@ def tracking_flag(tracking: Optional[dict]) -> str:
 def system_flag(system: Optional[dict]) -> str:
     if not isinstance(system, dict):
         return "(absent)"
-    return " ".join(f"{k}={v}" for k, v in system.items()) or "(empty)"
+    parts = []
+    for key, value in system.items():
+        if isinstance(value, dict):
+            value = "/".join(f"{k}:{v}" for k, v in value.items())
+        parts.append(f"{key}={value}")
+    return " ".join(parts) or "(empty)"
 
 
 def by_side(items) -> dict:
