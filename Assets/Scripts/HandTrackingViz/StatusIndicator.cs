@@ -20,20 +20,28 @@ namespace HandTrackingViz
     // same values it serializes, so a green dot means the receiver is actually
     // getting that source as tracked — not merely that the headset thinks so.
     //
-    // In the "Meta with UMI" build (UmiRig) two things change, nothing else:
+    // In the "Meta with UMI" build (UmiRig) the row explains itself:
     //   - LEFT / RIGHT show the CONTROLLER only, on three levels (SetLevels):
     //     GREEN position and rotation tracked, YELLOW rotation tracked but
     //     position only inferred, RED not tracked. The rig records the
     //     controller pose, so a tracked hand must not turn the dot green.
     //   - a fifth mark, a small square after RECEIVER (SetRecorder): RED while
     //     the PC recorder says it is recording, GREY when it says it is idle,
-    //     hidden while no recorder has said anything. While recording the state
-    //     line also shows "REC", the episode number and the recorder's text.
+    //     hidden while no recorder has said anything.
+    //   - every mark has its name next to it on a dark plate:
+    //         o HMD   o LEFT   o RIGHT    o PC    [] REC
+    //     (the recorder's name reads REC while recording, IDLE while idle).
+    //   - the line below says in words what a mark that is not green means
+    //     ("RIGHT position inferred", "PC not connected", ...) or "all OK",
+    //     then "REC", the episode number and the recorder's text while
+    //     recording. It replaces the operator-mode line, which this build
+    //     has no use for.
     //
     // The dots are tiny spheres parented to the HMD camera (head-locked), so
     // they need no billboarding and stay in the corner of the view.
     //
-    // Directly below the dots is the operator-mode line, always visible:
+    // Directly below the dots is the operator-mode line, always visible
+    // (hands / controller builds):
     //
     //   state: Normal          (OperatorMode.Normal)
     //   state: BOX handling    (OperatorMode.Box)
@@ -89,6 +97,15 @@ namespace HandTrackingViz
         private string recorderText = "";
         private string recorderNote = "";
 
+        // UMI build only: the names next to the marks. Layout in units of
+        // 0.1 mm on a canvas 1 mm behind the dots, so the dots draw over it.
+        private static readonly string[] MarkNames = { "HMD", "LEFT", "RIGHT", "PC" };
+        private const float NameFont = 46f, NameRowHeight = 100f;
+        private const float MarkToName = 16f, ItemGap = 70f, NameGroupGap = 60f, NamePlatePad = 45f;
+        private const float NamePlaneOffset = 0.001f;
+        private static readonly Color NameColor = new Color(0.86f, 0.88f, 0.92f);
+        private TextMeshProUGUI recorderName;
+
         // State line: a small world-space canvas on the same plane as the dots.
         private const float MetersPerUnit = 0.0001f;    // 1 layout unit = 0.1 mm, as ControlPanel
         private const float LineHeight = 120f, LineFont = 70f, PlatePad = 50f;
@@ -120,19 +137,28 @@ namespace HandTrackingViz
             redMat = MakeUnlit(Red);
             yellowMat = MakeUnlit(Yellow);
 
-            // Centre the row (including the RECEIVER gap, and the recorder mark
-            // with its own gap in the UMI build) on RowCenter.x.
-            float rowWidth = (DotCount - 1) * Spacing + GroupGap;
+            // Hands / controller builds: four bare dots centred on RowCenter.x,
+            // RECEIVER set apart by a gap. UMI build: BuildNamedRow lays the
+            // marks out with their names and returns where each one goes.
+            float[] markX = new float[DotCount + 1];
             if (withRecorderMark)
-                rowWidth += Spacing + GroupGap;
-            float x0 = RowCenter.x - rowWidth * 0.5f;
+            {
+                BuildNamedRow(markX);
+            }
+            else
+            {
+                float rowWidth = (DotCount - 1) * Spacing + GroupGap;
+                float x0 = RowCenter.x - rowWidth * 0.5f;
+                for (int i = 0; i < DotCount; i++)
+                    markX[i] = x0 + i * Spacing + (i == DotCount - 1 ? GroupGap : 0f);
+            }
+
             for (int i = 0; i < DotCount; i++)
             {
                 var sphere = GameObject.CreatePrimitive(PrimitiveType.Sphere);
                 sphere.name = DotNames[i];
                 sphere.transform.SetParent(transform, false);
-                float x = x0 + i * Spacing + (i == DotCount - 1 ? GroupGap : 0f);
-                sphere.transform.localPosition = new Vector3(x, RowCenter.y, Distance);
+                sphere.transform.localPosition = new Vector3(markX[i], RowCenter.y, Distance);
                 sphere.transform.localScale = Vector3.one * DotDiameter;
 
                 // Colliders are useless here and just cost physics work.
@@ -151,8 +177,7 @@ namespace HandTrackingViz
                 var cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
                 cube.name = "Mark_Recorder";
                 cube.transform.SetParent(transform, false);
-                float x = x0 + DotCount * Spacing + 2f * GroupGap;
-                cube.transform.localPosition = new Vector3(x, RowCenter.y, Distance);
+                cube.transform.localPosition = new Vector3(markX[DotCount], RowCenter.y, Distance);
                 cube.transform.localScale = Vector3.one * DotDiameter * 0.85f;   // same visual weight as a dot
                 var col = cube.GetComponent<Collider>();
                 if (col != null) Destroy(col);
@@ -171,6 +196,59 @@ namespace HandTrackingViz
         {
             OperatorState.Changed -= RefreshStateLine;
             VoiceCommandListener.StatusChanged -= RefreshStateLine;
+        }
+
+        // UMI build: one dark plate holding "o HMD  o LEFT  o RIGHT   o PC   [] REC".
+        // Writes each mark's x (m, camera local) into markX: the four dots, then
+        // the recorder mark. The recorder's slot is as wide as its longer name
+        // so the row does not move when the name changes.
+        private void BuildNamedRow(float[] markX)
+        {
+            var go = new GameObject("MarkNames", typeof(RectTransform));
+            var rt = (RectTransform)go.transform;
+            rt.SetParent(transform, false);
+            var canvas = go.AddComponent<Canvas>();
+            canvas.renderMode = RenderMode.WorldSpace;
+            rt.pivot = new Vector2(0.5f, 0.5f);
+            rt.localRotation = Quaternion.identity;
+            rt.localScale = Vector3.one * MetersPerUnit;
+
+            var plate = PanelUi.Box("Plate", rt, Vector2.zero, new Vector2(0f, NameRowHeight),
+                                    PlateColor, NameRowHeight * 0.5f);
+
+            float markSize = DotDiameter / MetersPerUnit;
+            float x = NamePlatePad;
+            for (int i = 0; i <= DotCount; i++)
+            {
+                bool recorder = i == DotCount;
+                if (i >= DotCount - 1) x += NameGroupGap;   // before PC and before the recorder
+                float markCentre = x + markSize * 0.5f;
+                x += markSize + MarkToName;
+
+                var label = PanelUi.Label(recorder ? "Name_Recorder" : "Name_" + MarkNames[i], rt,
+                                          new Vector2(x, 0f), new Vector2(10f, NameRowHeight), NameFont,
+                                          TextAlignmentOptions.MidlineLeft, NameColor,
+                                          recorder ? "IDLE" : MarkNames[i]);
+                float width = label.GetPreferredValues(label.text).x;
+                if (recorder) width = Mathf.Max(width, label.GetPreferredValues("REC").x);
+                label.rectTransform.sizeDelta = new Vector2(width, NameRowHeight);
+                if (recorder)
+                {
+                    recorderName = label;
+                    label.enabled = false;   // hidden with its mark until a recorder speaks
+                }
+
+                markX[i] = markCentre;       // units from the plate's left edge, for now
+                x += width + (recorder ? 0f : ItemGap);
+            }
+            float total = x + NamePlatePad;
+
+            rt.sizeDelta = new Vector2(total, NameRowHeight);
+            rt.localPosition = new Vector3(RowCenter.x, RowCenter.y, Distance + NamePlaneOffset);
+            plate.rectTransform.sizeDelta = new Vector2(total, NameRowHeight);
+
+            for (int i = 0; i <= DotCount; i++)
+                markX[i] = RowCenter.x + (markX[i] - total * 0.5f) * MetersPerUnit;
         }
 
         private void BuildStateLine()
@@ -198,6 +276,11 @@ namespace HandTrackingViz
         private void RefreshStateLine()
         {
             if (stateLabel == null) return;
+            if (withRecorderMark)
+            {
+                RefreshUmiLine();
+                return;
+            }
             OperatorMode mode = OperatorState.Mode;
             string text = "state: " + OperatorState.DisplayName(mode);
             string note = VoiceCommandListener.StatusLine;
@@ -214,6 +297,39 @@ namespace HandTrackingViz
             float width = stateLabel.GetPreferredValues(text).x + PlatePad * 2f;
             statePlate.sizeDelta = new Vector2(width, LineHeight);
             statePlate.anchoredPosition = new Vector2((1900f - width) * 0.5f, 0f);
+        }
+
+        // UMI build: what the marks that are not green mean, in words.
+        private void RefreshUmiLine()
+        {
+            var sb = new System.Text.StringBuilder();
+            if (states[0] == 0) Problem(sb, "#FF5A4A", "HMD not tracked");
+            for (int i = 1; i <= 2; i++)
+            {
+                if (states[i] == 1) Problem(sb, "#FFC71A", MarkNames[i] + " position inferred");
+                else if (states[i] == 0) Problem(sb, "#FF5A4A", MarkNames[i] + " not tracked");
+            }
+            if (states[3] == 0) Problem(sb, "#FF5A4A", "PC not connected");
+            if (sb.Length == 0)
+            {
+                bool known = states[0] >= 0;   // nothing published yet: say nothing
+                sb.Append(known ? "<color=#4BE25A>all OK</color>" : "starting");
+            }
+            if (!string.IsNullOrEmpty(recorderNote))
+                sb.Append("   ").Append(recorderNote);
+
+            string text = "<size=80%>" + sb + "</size>";
+            stateLabel.text = text;
+            stateLabel.color = NormalColor;
+            float width = stateLabel.GetPreferredValues(text).x + PlatePad * 2f;
+            statePlate.sizeDelta = new Vector2(width, LineHeight);
+            statePlate.anchoredPosition = new Vector2((1900f - width) * 0.5f, 0f);
+        }
+
+        private static void Problem(System.Text.StringBuilder sb, string colour, string words)
+        {
+            if (sb.Length > 0) sb.Append("   ");
+            sb.Append("<color=").Append(colour).Append('>').Append(words).Append("</color>");
         }
 
         private static Material MakeUnlit(Color c)
@@ -266,6 +382,12 @@ namespace HandTrackingViz
                 recorderMark.enabled = state != RecorderState.Unknown;
                 recorderMark.sharedMaterial = state == RecorderState.Recording ? recordingMat : idleMat;
             }
+            if (recorderName != null)
+            {
+                recorderName.enabled = state != RecorderState.Unknown;
+                recorderName.text = state == RecorderState.Recording ? "REC" : "IDLE";
+                recorderName.color = state == RecorderState.Recording ? RecordingColor : NameColor;
+            }
             RefreshStateLine();
         }
 
@@ -274,6 +396,7 @@ namespace HandTrackingViz
             if (states[i] == level || dots[i] == null) return;
             states[i] = level;
             dots[i].sharedMaterial = level >= 2 ? greenMat : level == 1 ? yellowMat : redMat;
+            if (withRecorderMark) RefreshStateLine();
         }
     }
 }

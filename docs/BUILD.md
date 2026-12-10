@@ -68,7 +68,8 @@ on, **in this APK only**:
 | --- | --- |
 | **Three-level controller dots** | The left / right status dots show the **controller** only: green = position and rotation tracked, yellow = rotation tracked but position only inferred (typically: out of the cameras' view), red = not tracked. Taken from `tracking` ([SCHEMA.md](../SCHEMA.md)); falls back to green / red while that is `"unknown"`. A tracked hand does not turn a dot green here |
 | **PC → headset messages** | The headset reads JSON lines from each connected client (format: [SCHEMA.md › PC → headset](../SCHEMA.md#pc--headset-umi-build-only)) and echoes what it understood in every frame as `recorder` |
-| **Recorder mark** | A small square after the receiver dot: red while the PC says it is recording, grey when it says it is idle, hidden until a recorder has said anything (and again once that client disconnects). While recording, the state line adds `REC #<episode> <text>` |
+| **Recorder mark** | A small square after the receiver dot: red while the PC says it is recording, grey when it says it is idle, hidden until a recorder has said anything (and again once that client disconnects). While recording, the line below adds `REC #<episode> <text>` |
+| **Names and plain words** | Every mark has its name next to it on a dark plate: `HMD`, `LEFT`, `RIGHT`, `PC`, and `REC` / `IDLE` for the recorder mark. The line below says what a mark that is not green means (`RIGHT position inferred`, `LEFT not tracked`, `PC not connected`, …) or `all OK`; it replaces the operator-mode line |
 | **Haptics** | Both controllers: one 150 ms pulse when recording starts, two 80 ms pulses when it stops (also when the recorder disconnects mid-recording). One controller: one 60 ms pulse when its level gets worse (green → yellow → red), at most once a second |
 
 Everything else, including every field the other two APKs publish, is the same; the
