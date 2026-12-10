@@ -30,7 +30,7 @@
 | `holdWifiLowLatencyLock` | 끄면 Wi-Fi 락을 잡지 않음, `system.wifi_lock`은 `"off"` |
 | `requestRefreshRateHz` | 시작·복귀 시 요청할 디스플레이 주사율 (기본 `72`, `0` = 런타임 기본값). `system` 참고 |
 | `setPerformanceHints`, `performanceHint` | CPU + GPU 성능 레벨 힌트 (기본 켬, `SustainedHigh`). `system` 참고 |
-| `enableVoiceCommands` | 끄면 음성 인식 없음, `mode`는 `normal` 유지 |
+| `enableVoiceCommands` | 꺼짐(기본값)이면 음성 인식도 마이크 권한 요청도 없음, `mode`는 `normal` 유지 |
 | `showControlPanel` | 끄면 헤드셋 톱니바퀴 패널 없음 |
 
 ## 공통 규약

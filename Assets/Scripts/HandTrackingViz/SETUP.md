@@ -117,7 +117,9 @@ and read `frame.positions` / `frame.rotations` / `frame.palmPose` — no renderi
 `VoiceCommandListener` switches the operator mode by voice: say **"hey why"** (헤이 와이), then
 within 5 s **"normal"** or **"box"** ("hey why box" in one breath works too). The mode is shown under
 the status dots (`state: Normal` / `state: BOX handling`) and published as `"mode"` in every frame
-(SCHEMA.md). `PoseFramePublisher` adds the listener at runtime (`enableVoiceCommands`); add the
+(SCHEMA.md). `PoseFramePublisher` adds the listener at runtime when `enableVoiceCommands` is ticked (it is **off
+by default**: the listener asks for the microphone at start, and on a headset where that permission
+is denied the permission window restarts the OpenXR session and passthrough does not come back); add the
 component to its GameObject yourself to change the phrases or the model in the Inspector.
 
 Recognition runs entirely on the headset with [Vosk](https://alphacephei.com/vosk/). Two files are

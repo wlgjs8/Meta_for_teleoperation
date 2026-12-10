@@ -158,9 +158,12 @@ namespace HandTrackingViz
         [Header("Voice commands")]
         [Tooltip("Listen for \"hey why\" + \"normal\" / \"box\" (offline, Vosk) and switch the " +
                  "operator mode shown under the status dots and published as \"mode\". Needs " +
-                 "libvosk.so and the model zip — see SETUP.md. Turning this off keeps \"mode\" " +
-                 "in the stream, fixed at normal.")]
-        public bool enableVoiceCommands = true;
+                 "libvosk.so and the model zip — see SETUP.md. Off keeps \"mode\" in the " +
+                 "stream, fixed at normal. Off by default: the listener asks for the " +
+                 "microphone when it starts, and on a headset where that permission is " +
+                 "denied the permission window pauses the app for a moment, the OpenXR " +
+                 "session restarts and passthrough does not come back.")]
+        public bool enableVoiceCommands = false;
 
         [Header("Debug")]
         public bool logPublishCount = false;

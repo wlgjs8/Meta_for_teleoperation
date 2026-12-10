@@ -32,7 +32,7 @@ granted at install, without a dialog.
 | `holdWifiLowLatencyLock` | Off → no Wi-Fi lock is taken; `system.wifi_lock` stays `"off"` |
 | `requestRefreshRateHz` | Display refresh rate requested at start / resume (default `72`; `0` = runtime default). See `system` |
 | `setPerformanceHints`, `performanceHint` | CPU + GPU performance-level hint (default on, `SustainedHigh`). See `system` |
-| `enableVoiceCommands` | Off → no voice recognition, `mode` stays `normal` |
+| `enableVoiceCommands` | Off (the default) → no voice recognition, no microphone request, `mode` stays `normal` |
 | `showControlPanel` | Off → no gear panel on the headset |
 
 ## Common conventions
