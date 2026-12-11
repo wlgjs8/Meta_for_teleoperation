@@ -92,6 +92,36 @@ namespace HandTrackingViz
             public string text;
         }
 
+        // {"type": "camera_view", "show": true, "origin": [3], "axis": [3], "corners": [12], "tip": [3],
+        //  "depths": [0.4, 0.8]} — what the PC's head camera records, for CameraViewGuide. Positions in metres in
+        // the headset's pose frame, wire axes (x forward, y left, z up); "corners" are the image's top-left,
+        // top-right, bottom-right, bottom-left at 1 m along "axis"; "tip" is the gripper's finger tip in the right
+        // controller's pose frame. Kept until the client that sent it disconnects.
+        [Serializable]
+        sealed class CameraViewMessage
+        {
+            public string type;
+            public bool show = true;
+            public float[] origin;
+            public float[] axis;
+            public float[] corners;
+            public float[] tip;
+            public float[] depths;
+        }
+
+        /// <summary>The head camera's recorded region, as the PC last sent it (see CameraViewGuide).</summary>
+        public sealed class CameraView
+        {
+            public int version;
+            public bool show;
+            public float[] origin, axis, corners, tip, depths;
+        }
+
+        /// <summary>Null until a PC has sent a valid "camera_view"; null again when that client is gone.</summary>
+        public CameraView View { get; private set; }
+        int m_ViewClient = -1;
+        int m_ViewVersion;
+
         struct Incoming
         {
             public int clientId;
@@ -176,12 +206,17 @@ namespace HandTrackingViz
                 return;
             }
 
+            if (a.type == "camera_view")
+            {
+                OnCameraView(clientId, line);
+                return;
+            }
             if (a.type != "recording")
             {
                 if (!m_LoggedUnknownType)
                 {
                     m_LoggedUnknownType = true;
-                    Debug.Log($"[UmiRig] ignoring PC message of type '{a.type}' (only \"recording\" is known). (Logged once.)");
+                    Debug.Log($"[UmiRig] ignoring PC message of type '{a.type}' (known: \"recording\", \"camera_view\"). (Logged once.)");
                 }
                 return;
             }
@@ -215,8 +250,48 @@ namespace HandTrackingViz
             }
         }
 
+        void OnCameraView(int clientId, string line)
+        {
+            CameraViewMessage m;
+            try
+            {
+                m = JsonUtility.FromJson<CameraViewMessage>(line);
+            }
+            catch (Exception e)
+            {
+                LogBadOnce($"camera_view is not JSON ({e.Message}): {Clip(line)}");
+                return;
+            }
+            if (m == null || !Finite(m.origin, 3) || !Finite(m.axis, 3) || !Finite(m.corners, 12) || !Finite(m.tip, 3))
+            {
+                LogBadOnce($"camera_view needs origin[3], axis[3], corners[12], tip[3] (finite numbers): {Clip(line)}");
+                return;
+            }
+            View = new CameraView
+            {
+                version = ++m_ViewVersion, show = m.show, origin = m.origin, axis = m.axis, corners = m.corners, tip = m.tip,
+                depths = m.depths ?? new float[0]
+            };
+            m_ViewClient = clientId;
+            Debug.Log($"[UmiRig] camera view from client {clientId}: show={m.show}, origin=({m.origin[0]:F3}, {m.origin[1]:F3}, {m.origin[2]:F3}), " +
+                      $"{View.depths.Length} fixed frame(s).");
+        }
+
+        static bool Finite(float[] a, int length)
+        {
+            if (a == null || a.Length != length) return false;
+            foreach (float v in a)
+                if (float.IsNaN(v) || float.IsInfinity(v)) return false;
+            return true;
+        }
+
         void OnDisconnect(int clientId, float now)
         {
+            if (clientId == m_ViewClient)
+            {
+                View = null;
+                m_ViewClient = -1;
+            }
             if (clientId != m_SourceClient || Recorder == RecorderState.Unknown)
                 return;
             bool wasRecording = Recorder == RecorderState.Recording;

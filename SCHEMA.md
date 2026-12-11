@@ -452,7 +452,8 @@ message the headset accepted, so the recorder can confirm it arrived.
 
 In the **Meta with UMI** build the headset reads **newline-terminated UTF-8 JSON
 lines** from every connected client, on the same TCP connection it streams on
-(a reader thread per client; the send path is unchanged). One message type today:
+(a reader thread per client; the send path is unchanged). Two message types: `recording`
+(below) and [`camera_view`](#camera_view--what-the-pcs-head-camera-records).
 
 ```json
 {"type": "recording", "recording": true, "episode": 12, "text": "pick cup"}
@@ -481,6 +482,34 @@ Example (Python, on the socket you already read frames from):
 ```python
 sock.sendall(b'{"type":"recording","recording":true,"episode":12}\n')
 ```
+
+### `camera_view` — what the PC's head camera records
+
+The operator sees passthrough, much wider than the head camera the PC records with. This message
+tells the headset where that camera's field of view is, and the headset draws it as 3D lines in
+passthrough (`CameraViewGuide`): the four edges of the view, thin frames at fixed distances, and a
+thicker frame at the distance of the gripper's finger tip.
+
+```json
+{"type": "camera_view", "show": true, "origin": [0.109, 0.037, 0.025], "axis": [0.91, -0.052, -0.411],
+ "corners": [1.211, 0.679, -0.05, 1.147, -0.692, -0.018, 0.827, -0.693, -0.725, 0.891, 0.678, -0.757],
+ "tip": [-0.055, -0.016, -0.154], "depths": [0.4, 0.8]}
+```
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `type` | string | yes | `"camera_view"` |
+| `show` | bool | no | `false` hides the lines (default `true`) |
+| `origin` | [x, y, z] | yes | The camera's optical centre in the headset's pose frame (the frame of `hmd`), metres, axes as in `robot_world`: x forward, y left, z up |
+| `axis` | [x, y, z] | yes | The camera's optical axis in that frame (unit vector) |
+| `corners` | 12 numbers | yes | The image's top-left, top-right, bottom-right, bottom-left corners at 1 m along `axis`, in that frame (so `origin + d * (corner - origin)` is the corner at distance `d`) |
+| `tip` | [x, y, z] | yes | The gripper's finger tip in the right controller's pose frame (the frame of `controllers[right].controller`), same axes |
+| `depths` | numbers | no | Distances (m) of the thin reference frames, at most 4 |
+
+- A state like `recording`: kept until the next `camera_view` or until the sending client
+  disconnects (then nothing is drawn). Send it once per connection and when the calibration changes.
+- The lines are only as right as the transforms the PC has (camera in headset, gripper in controller).
+- Other fields are ignored.
 
 ---
 

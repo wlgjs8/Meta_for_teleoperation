@@ -421,6 +421,8 @@ Palm 관절은 랜드마크에서 제외 — palm은 별도 필드로 제공.)
 
 ## PC → 헤드셋 (UMI 빌드 전용)
 
+메시지 종류는 둘: 아래의 `recording`과, 이 절 끝의 `camera_view`(PC의 head 카메라가 찍는 범위).
+
 **Meta with UMI** 빌드에서 헤드셋은 접속한 모든 클라이언트로부터 **줄바꿈으로 끝나는
 UTF-8 JSON 줄**을 읽는다. 스트림을 보내는 그 TCP 연결 그대로이며(클라이언트마다 읽기
 스레드 하나, 송신 경로는 그대로), 지금은 메시지 한 종류:
@@ -468,3 +470,28 @@ sock.sendall(b'{"type":"recording","recording":true,"episode":12}\n')
 | `system` 멤버 모름 | 예: `"system": {"wifi_lock": "off"}` | 그 멤버 키 없음 |
 | UMI 빌드가 아님 | `"recorder"` 키 없음 | Meta with UMI만 보낸다 |
 | `recorder`에 에피소드 없음 | `{"state": "idle", "received": 3}` | `episode` 키 없음 |
+
+### `camera_view` — PC의 head 카메라가 찍는 범위 (UMI 빌드 전용, PC → 헤드셋)
+
+운용자는 passthrough로 보는데, PC가 기록하는 head 카메라의 시야는 그보다 훨씬 좁다. 이 메시지로 그 카메라의
+시야가 어디인지 알려 주면 헤드셋이 passthrough 위에 3D 선으로 그린다(`CameraViewGuide`): 시야의 네 모서리 선,
+정해진 거리의 가는 틀, 그리퍼 손끝 거리의 굵은 틀.
+
+```json
+{"type": "camera_view", "show": true, "origin": [0.109, 0.037, 0.025], "axis": [0.91, -0.052, -0.411],
+ "corners": [1.211, 0.679, -0.05, 1.147, -0.692, -0.018, 0.827, -0.693, -0.725, 0.891, 0.678, -0.757],
+ "tip": [-0.055, -0.016, -0.154], "depths": [0.4, 0.8]}
+```
+
+| 필드 | 타입 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `type` | string | 예 | `"camera_view"` |
+| `show` | bool | 아니오 | `false`면 선을 숨김(기본 `true`) |
+| `origin` | [x, y, z] | 예 | 헤드셋 pose 좌표계(`hmd`의 좌표계)에서 카메라의 광학 중심, m, 축은 `robot_world`와 같음(x 앞, y 왼쪽, z 위) |
+| `axis` | [x, y, z] | 예 | 그 좌표계에서 카메라의 광축(단위 벡터) |
+| `corners` | 숫자 12개 | 예 | 영상의 좌상, 우상, 우하, 좌하 모서리가 `axis` 방향 1 m 거리에서 있는 곳(거리 `d`의 모서리 = `origin + d * (corner - origin)`) |
+| `tip` | [x, y, z] | 예 | 오른쪽 컨트롤러 pose 좌표계에서 그리퍼 손끝, 같은 축 |
+| `depths` | 숫자들 | 아니오 | 가는 기준 틀의 거리(m), 최대 4개 |
+
+- `recording`처럼 상태다: 다음 `camera_view`가 오거나 보낸 클라이언트가 끊길 때까지 유지(끊기면 아무것도 그리지 않음).
+- 선의 정확도는 PC가 가진 변환(헤드셋 안의 카메라, 컨트롤러 안의 그리퍼)만큼이다.

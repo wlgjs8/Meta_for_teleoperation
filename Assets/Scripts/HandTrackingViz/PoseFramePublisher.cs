@@ -188,6 +188,7 @@ namespace HandTrackingViz
         FramePacing m_FramePacing;
         bool m_SystemSamplingFailed;
         StatusIndicator m_StatusHud;
+        CameraViewGuide m_ViewGuide;   // UMI build: what the PC's head camera records, drawn in passthrough
 
         // "Meta with UMI" build only (BuildAndroid -umi on): PC -> headset
         // recorder messages, three-level controller dots, haptics. Null in the
@@ -245,6 +246,8 @@ namespace HandTrackingViz
                 m_StatusHud = StatusIndicator.Attach(hmdCamera.transform, withRecorderMark: m_Umi != null);
             if (showControlPanel && hmdCamera != null)
                 ControlPanel.Attach(hmdCamera, trackingOrigin, port);
+            if (m_Umi != null && hmdCamera != null)
+                m_ViewGuide = CameraViewGuide.Attach(hmdCamera.transform);
             if (enableVoiceCommands && GetComponent<VoiceCommandListener>() == null)
                 gameObject.AddComponent<VoiceCommandListener>();
         }
@@ -432,6 +435,8 @@ namespace HandTrackingViz
                 try
                 {
                     m_Umi.Update(m_LeftController, m_RightController, m_TrackingSampler);
+                    if (m_ViewGuide != null)
+                        m_ViewGuide.Update(m_Umi.View, hmdCamera != null ? hmdCamera.transform : null, m_RightController);
                 }
                 catch (Exception e)
                 {
