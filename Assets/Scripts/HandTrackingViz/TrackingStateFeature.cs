@@ -346,6 +346,7 @@ namespace HandTrackingViz
         protected override void OnSessionCreate(ulong xrSession)
         {
             m_Session = xrSession;
+            CountsSessionRestarts = true;
             m_NextViewSpaceAttempt = 0f;
             foreach (Side s in m_Sides)
                 s.nextAttempt = 0f;
@@ -355,6 +356,37 @@ namespace HandTrackingViz
         {
             DestroySpaces();
             m_Session = 0;
+        }
+
+        // ------------------------------------------------------------------
+        // Session restarts
+        // ------------------------------------------------------------------
+        const int XR_SESSION_STATE_FOCUSED = 5;
+        const int XR_SESSION_STATE_STOPPING = 6;
+
+        /// <summary>True once an enabled instance exists, i.e. <see cref="SessionRestarts"/> is being counted.</summary>
+        public static bool CountsSessionRestarts { get; private set; }
+
+        /// <summary>How many times the OpenXR session came back to FOCUSED after it had been stopped
+        /// (the headset slept and woke, a system window paused the activity, ...). The runtime ends
+        /// and begins the same session then, and what was submitted with the old run of it is not
+        /// carried over: PassthroughSetup watches this number to start passthrough again.
+        /// Main thread only.</summary>
+        public static int SessionRestarts { get; private set; }
+
+        bool m_SessionStopped;
+
+        protected override void OnSessionStateChange(int oldState, int newState)
+        {
+            if (newState == XR_SESSION_STATE_STOPPING)
+            {
+                m_SessionStopped = true;
+            }
+            else if (newState == XR_SESSION_STATE_FOCUSED && m_SessionStopped)
+            {
+                m_SessionStopped = false;
+                SessionRestarts++;
+            }
         }
 
         protected override void OnInstanceDestroy(ulong xrInstance)
