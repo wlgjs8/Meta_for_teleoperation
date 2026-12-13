@@ -108,6 +108,8 @@ namespace HandTrackingViz
             public float[] tip;
             public float[] depths;
             public string source;      // the calibration's id, or "nominal" (no calibration applied on the PC)
+            public float[] centre;     // optional: the middle of the picture, 1 m along the axis
+            public float[] inner;      // optional: the four corners of the middle columns a training export keeps
         }
 
         /// <summary>The head camera's recorded region, as the PC last sent it (see CameraViewGuide).</summary>
@@ -116,6 +118,9 @@ namespace HandTrackingViz
             public int version;
             public bool show;
             public float[] origin, axis, corners, tip, depths;
+            /// <summary>Null when the PC did not send them (an older PC): the middle of the picture, and the corners
+            /// of the part of the picture that training keeps, both 1 m along the axis.</summary>
+            public float[] centre, inner;
             /// <summary>True when the PC drew this from the design values of the mounts, not from a calibration:
             /// the region can be off by several degrees.</summary>
             public bool nominal;
@@ -274,7 +279,8 @@ namespace HandTrackingViz
             View = new CameraView
             {
                 version = ++m_ViewVersion, show = m.show, origin = m.origin, axis = m.axis, corners = m.corners, tip = m.tip,
-                depths = m.depths ?? new float[0], nominal = m.source == "nominal"
+                depths = m.depths ?? new float[0], nominal = m.source == "nominal",
+                centre = Finite(m.centre, 3) ? m.centre : null, inner = Finite(m.inner, 12) ? m.inner : null
             };
             m_ViewClient = clientId;
             Debug.Log($"[UmiRig] camera view from client {clientId}: show={m.show}, origin=({m.origin[0]:F3}, {m.origin[1]:F3}, {m.origin[2]:F3}), " +

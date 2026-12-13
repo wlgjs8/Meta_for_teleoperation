@@ -23,6 +23,10 @@ namespace HandTrackingViz
     //     gripper's finger tip, which moves in and out with the hand: "what
     //     is recorded where the hand works". When the right controller is
     //     not tracked it stays at its last distance.
+    //   - at that same distance, when the PC sends them: a white cross at the
+    //     middle of the picture (the operator aims it at the work, as EgoMI's
+    //     reticle) and a yellow frame around the middle columns that a
+    //     training export keeps when it cuts the picture's sides off.
     //     Orange instead of green: the PC has no calibration applied (the
     //     message's source is "nominal"), so the region is only approximate.
     //
@@ -40,12 +44,16 @@ namespace HandTrackingViz
         const float MinHandDepth = 0.20f, MaxHandDepth = 1.20f;
         const float ThinWidth = 0.0012f, HandWidth = 0.0026f, MarkWidth = 0.0045f;
         const float MarkLength = 0.035f;       // corner marks of the hand frame, m
+        const float CrossHalf = 0.020f;        // half length of the centre mark's arms at the hand's distance, m
+        const float InnerWidth = 0.0018f;
         const int MaxDepthFrames = 4;
 
         static readonly Color EdgeColor = new Color(0.47f, 0.86f, 1f, 0.55f);
         static readonly Color FrameColor = new Color(0.47f, 0.86f, 1f, 0.75f);
         static readonly Color HandColor = new Color(0.24f, 1f, 0.47f, 0.95f);
         static readonly Color MarkColor = new Color(1f, 1f, 1f, 0.95f);
+        static readonly Color InnerColor = new Color(1f, 0.86f, 0.2f, 0.9f);     // the part training keeps
+        static readonly Color CrossColor = new Color(1f, 1f, 1f, 0.95f);
         // No calibration applied on the PC: the region is drawn from the mounts' design values and can be off by
         // several degrees (2026-12-11: 8 degrees, the frame's centre a fifth of the image height too high).
         static readonly Color UncalibratedColor = new Color(1f, 0.55f, 0.1f, 0.95f);
@@ -55,11 +63,16 @@ namespace HandTrackingViz
         readonly LineRenderer[] m_Frames = new LineRenderer[MaxDepthFrames];
         readonly LineRenderer m_Hand;
         readonly LineRenderer[] m_Marks = new LineRenderer[4];
+        readonly LineRenderer m_Inner;
+        readonly LineRenderer[] m_Cross = new LineRenderer[2];
         readonly Material m_Material;
 
         int m_Version = -1;
         Vector3 m_Origin, m_Axis, m_TipInController;
         readonly Vector3[] m_Corners = new Vector3[4];   // at 1 m along the axis, HMD local (Unity axes)
+        readonly Vector3[] m_InnerCorners = new Vector3[4];
+        Vector3 m_Centre;
+        bool m_HasInner, m_HasCentre;
         float m_HandDepth = 0.5f;
 
         CameraViewGuide(Transform hmdCamera)
@@ -72,6 +85,10 @@ namespace HandTrackingViz
             for (int i = 0; i < MaxDepthFrames; i++) m_Frames[i] = Line("Frame" + i, 4, ThinWidth, FrameColor, true);
             m_Hand = Line("HandFrame", 4, HandWidth, HandColor, true);
             for (int i = 0; i < 4; i++) m_Marks[i] = Line("Mark" + i, 3, MarkWidth, MarkColor, false);
+            m_Inner = Line("InnerFrame", 4, InnerWidth, InnerColor, true);
+            for (int i = 0; i < 2; i++) m_Cross[i] = Line("Cross" + i, 2, HandWidth, CrossColor, false);
+            m_Inner.gameObject.SetActive(false);
+            for (int i = 0; i < 2; i++) m_Cross[i].gameObject.SetActive(false);
             go.SetActive(false);
         }
 
@@ -119,6 +136,13 @@ namespace HandTrackingViz
                 m_Axis = FromWire(view.axis, 0).normalized;
                 for (int i = 0; i < 4; i++) m_Corners[i] = FromWire(view.corners, 3 * i);
                 m_TipInController = FromWire(view.tip, 0);
+                m_HasInner = view.inner != null;
+                if (m_HasInner)
+                    for (int i = 0; i < 4; i++) m_InnerCorners[i] = FromWire(view.inner, 3 * i);
+                m_HasCentre = view.centre != null;
+                if (m_HasCentre) m_Centre = FromWire(view.centre, 0);
+                m_Inner.gameObject.SetActive(m_HasInner);
+                for (int i = 0; i < 2; i++) m_Cross[i].gameObject.SetActive(m_HasCentre);
                 Color hand = view.nominal ? UncalibratedColor : HandColor;
                 m_Hand.startColor = m_Hand.endColor = hand;
                 for (int i = 0; i < 4; i++) m_Marks[i].startColor = m_Marks[i].endColor = view.nominal ? UncalibratedColor : MarkColor;
@@ -155,6 +179,19 @@ namespace HandTrackingViz
                 m_Marks[i].SetPosition(0, c + toPrev);
                 m_Marks[i].SetPosition(1, c);
                 m_Marks[i].SetPosition(2, c + toNext);
+            }
+
+            // The part of the picture training keeps, and the middle of the picture, at the same distance.
+            if (m_HasInner)
+                for (int i = 0; i < 4; i++)
+                    m_Inner.SetPosition(i, m_Origin + (m_InnerCorners[i] - m_Origin) * m_HandDepth);
+            if (m_HasCentre)
+            {
+                Vector3 mid = m_Origin + (m_Centre - m_Origin) * m_HandDepth;
+                Vector3 alongWidth = (At(1, m_HandDepth) - At(0, m_HandDepth)).normalized * CrossHalf;
+                Vector3 alongHeight = (At(3, m_HandDepth) - At(0, m_HandDepth)).normalized * CrossHalf;
+                m_Cross[0].SetPosition(0, mid - alongWidth); m_Cross[0].SetPosition(1, mid + alongWidth);
+                m_Cross[1].SetPosition(0, mid - alongHeight); m_Cross[1].SetPosition(1, mid + alongHeight);
             }
         }
 
