@@ -107,6 +107,7 @@ namespace HandTrackingViz
             public float[] corners;
             public float[] tip;
             public float[] depths;
+            public string source;      // the calibration's id, or "nominal" (no calibration applied on the PC)
         }
 
         /// <summary>The head camera's recorded region, as the PC last sent it (see CameraViewGuide).</summary>
@@ -115,6 +116,9 @@ namespace HandTrackingViz
             public int version;
             public bool show;
             public float[] origin, axis, corners, tip, depths;
+            /// <summary>True when the PC drew this from the design values of the mounts, not from a calibration:
+            /// the region can be off by several degrees.</summary>
+            public bool nominal;
         }
 
         /// <summary>Null until a PC has sent a valid "camera_view"; null again when that client is gone.</summary>
@@ -270,11 +274,11 @@ namespace HandTrackingViz
             View = new CameraView
             {
                 version = ++m_ViewVersion, show = m.show, origin = m.origin, axis = m.axis, corners = m.corners, tip = m.tip,
-                depths = m.depths ?? new float[0]
+                depths = m.depths ?? new float[0], nominal = m.source == "nominal"
             };
             m_ViewClient = clientId;
             Debug.Log($"[UmiRig] camera view from client {clientId}: show={m.show}, origin=({m.origin[0]:F3}, {m.origin[1]:F3}, {m.origin[2]:F3}), " +
-                      $"{View.depths.Length} fixed frame(s).");
+                      $"{View.depths.Length} fixed frame(s), source={m.source ?? "?"}.");
         }
 
         static bool Finite(float[] a, int length)

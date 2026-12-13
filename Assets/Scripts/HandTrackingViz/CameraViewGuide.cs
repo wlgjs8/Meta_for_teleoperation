@@ -23,6 +23,8 @@ namespace HandTrackingViz
     //     gripper's finger tip, which moves in and out with the hand: "what
     //     is recorded where the hand works". When the right controller is
     //     not tracked it stays at its last distance.
+    //     Orange instead of green: the PC has no calibration applied (the
+    //     message's source is "nominal"), so the region is only approximate.
     //
     // Everything comes from the PC in one "camera_view" message (UmiRig), in
     // the headset's pose frame with the wire axes (x forward, y left, z up):
@@ -44,6 +46,9 @@ namespace HandTrackingViz
         static readonly Color FrameColor = new Color(0.47f, 0.86f, 1f, 0.75f);
         static readonly Color HandColor = new Color(0.24f, 1f, 0.47f, 0.95f);
         static readonly Color MarkColor = new Color(1f, 1f, 1f, 0.95f);
+        // No calibration applied on the PC: the region is drawn from the mounts' design values and can be off by
+        // several degrees (2026-12-11: 8 degrees, the frame's centre a fifth of the image height too high).
+        static readonly Color UncalibratedColor = new Color(1f, 0.55f, 0.1f, 0.95f);
 
         readonly Transform m_Root;
         readonly LineRenderer[] m_Edges = new LineRenderer[4];
@@ -114,6 +119,9 @@ namespace HandTrackingViz
                 m_Axis = FromWire(view.axis, 0).normalized;
                 for (int i = 0; i < 4; i++) m_Corners[i] = FromWire(view.corners, 3 * i);
                 m_TipInController = FromWire(view.tip, 0);
+                Color hand = view.nominal ? UncalibratedColor : HandColor;
+                m_Hand.startColor = m_Hand.endColor = hand;
+                for (int i = 0; i < 4; i++) m_Marks[i].startColor = m_Marks[i].endColor = view.nominal ? UncalibratedColor : MarkColor;
                 for (int i = 0; i < 4; i++)
                 {
                     m_Edges[i].SetPosition(0, At(i, RayNear));
